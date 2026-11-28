@@ -646,6 +646,7 @@ function apiJson(path,opt){return apiJsonAt(APIBASE,path,opt)}
 // entry ends up with exactly that run's frames (= its time).
 const COPY_PREFIX="polytrack_v5_prod_",COPY_SLOT=COPY_PREFIX+"user_slot";
 Object.assign(DE,{"Copy run":"Fahrt \u00fcbernehmen","Copy a leaderboard run":"Ranglisten-Fahrt \u00fcbernehmen","Copy":"\u00dcbernehmen","Copy this run onto your profile":"Diese Fahrt auf dein Profil \u00fcbernehmen","Loads that run's stored replay into the Move editor, so you can change the inputs and the time before you submit it to the leaderboard.":"L\u00e4dt die gespeicherte Wiederholung dieser Fahrt in den Fahrt-Editor, damit du Eingaben und Zeit vor dem Senden \u00e4ndern kannst.","Reopen the leaderboard to see it.":"\u00d6ffne die Rangliste neu, um ihn zu sehen.","No leaderboard entries for this track yet.":"F\u00fcr diese Strecke gibt es noch keine Ranglisten-Eintr\u00e4ge.","Loading leaderboard\u2026":"Rangliste wird geladen\u2026","No profile selected \u2014 pick a driver slot first.":"Kein Profil gew\u00e4hlt \u2014 w\u00e4hle zuerst einen Fahrerplatz.","No track selected.":"Keine Strecke gew\u00e4hlt.","Copying ":"\u00dcbernehme ","Copied ":"\u00dcbernommen ","Copy failed: ":"\u00dcbernehmen fehlgeschlagen: "});
+Object.assign(DE,{"Remove all accounts on this machine":"Alle Konten auf diesem Rechner entfernen","No accounts on this machine":"Keine Konten auf diesem Rechner"," account on this machine":" Konto auf diesem Rechner"," accounts on this machine":" Konten auf diesem Rechner","Really remove ":"Wirklich ","account":"Konto","accounts":"Konten","?":"?","Press again to remove every account from this browser.":"Noch einmal dr\u00fccken, um jedes Konto aus diesem Browser zu entfernen.","Removed ":"Entfernt: "," \u2014 reload the game (F5) to start with a fresh profile.":" \u2014 lade das Spiel neu (F5), um mit einem frischen Profil zu starten."});
 function ownProfile(){
 try{
 const read=slot=>{if(!Number.isSafeInteger(slot)||slot<0)return null;const p=JSON.parse(localStorage.getItem(COPY_PREFIX+"user_"+slot)||"null");return p&&"object"==typeof p&&"string"==typeof p.token&&p.token?p:null};
@@ -672,6 +673,34 @@ const list=el("div","pt-list");pane.appendChild(list);
 const statusEl=el("div","pt-status","");pane.appendChild(statusEl);
 pane.appendChild(el("div","pt-hint","Loads that run's stored replay into the Move editor, so you can change the inputs and the time before you submit it to the leaderboard."));
 const say=(t,on)=>{statusEl.textContent=t||"",statusEl.classList.toggle("on",!!t)};
+// The accounts on this machine are the profile slots the game keeps in local storage: one
+// "…user_<slot>" object each (nickname + login token) plus the "…user_slot" pointer that says
+// which one is active. The button below drops all of them, so the next load starts signed out.
+const ACCOUNT_RE=/^(?:.*_)?user_\d+$/,ACCOUNT_SLOT_RE=/^(?:.*_)?user_slot$/;
+const accountsHere=()=>{const out=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i)||"";if(!ACCOUNT_RE.test(k))continue;let v=null;try{v=JSON.parse(localStorage.getItem(k)||"null")}catch(e){}out.push({key:k,slot:Number((/_user_(\d+)$/.exec(k)||[])[1]),nickname:v&&"string"==typeof v.nickname?v.nickname:""})}}catch(e){}return out};
+const accRow=el("div","pt-row"),accLbl=el("span","pt-count",""),wipe=el("button","pt-mini",tr("Remove all accounts on this machine"));
+wipe.type="button",accRow.appendChild(accLbl),accRow.appendChild(wipe),pane.appendChild(accRow);
+const paintAcc=()=>{const a=accountsHere();accLbl.textContent=a.length?a.length+tr(1===a.length?" account on this machine":" accounts on this machine"):tr("No accounts on this machine");wipe.disabled=!a.length,wipe.style.opacity=a.length?"1":".45";return a};
+paintAcc();
+// Destructive, so the first press only arms the button and names the count; a second press
+// within a few seconds is what actually removes the keys.
+let armed=0;
+wipe.addEventListener("click",(ev=>{ev.preventDefault();
+if(wipe.disabled)return;
+const n=accountsHere().length;
+if(!n)return;
+if(!armed){armed=Date.now(),wipe.textContent=tr("Really remove ")+n+" "+tr(1===n?"account":"accounts")+"?",say(tr("Press again to remove every account from this browser."),!0);
+setTimeout((()=>{armed&&Date.now()-armed>3800&&(armed=0,wipe.textContent=tr("Remove all accounts on this machine"),paintAcc())}),4000);return}
+armed=0,wipe.textContent=tr("Remove all accounts on this machine");
+let gone=0;
+for(const it of accountsHere())try{localStorage.removeItem(it.key),gone++}catch(e){}
+try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i)||"";ACCOUNT_SLOT_RE.test(k)&&localStorage.removeItem(k)}}catch(e){}
+paintAcc();
+try{tabHooks.Replays&&tabHooks.Replays()}catch(e){}
+say(gone?tr("Removed ")+gone+tr(" \u2014 reload the game (F5) to start with a fresh profile."):tr("No accounts on this machine"),!0);
+// The leaderboard header still names the account that was just removed, so repaint it.
+try{paint()}catch(e){}
+}));
 const paint=async()=>{
 list.textContent="";
 try{
@@ -709,7 +738,7 @@ list.appendChild(row)}
 }catch(err){count.textContent="";say(tr("Copy failed: ")+((err&&err.message)||err)+((err&&err.status||"official"!==copySrc)?"":" \u2014 "+tr("The official board only answers the official game page.")),!0)}
 };
 tabHooks["Copy run"]=()=>{paint()};
-rfr.addEventListener("click",(ev=>{ev.preventDefault(),say("",!1),paint()}));
+rfr.addEventListener("click",(ev=>{ev.preventDefault(),armed=0,wipe.textContent=tr("Remove all accounts on this machine"),paintAcc(),say("",!1),paint()}));
 }
 
 async function copyRun(en,go,say,paint){
