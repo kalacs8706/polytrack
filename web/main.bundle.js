@@ -851,7 +851,7 @@ return Math.max(1,Math.round(res.frames)-1)}
 /* ---------- Optimize: pull a track's best run, then tune its moves one by one ---------- */
 Object.assign(DE,{"Optimize":"Optimieren","Track":"Strecke","Goal (s)":"Ziel (s)","Start":"Start","Stop":"Stopp","best":"Bestzeit","goal":"Ziel","improvements":"Verbesserungen","simulations":"Simulationen","runs/min":"Fahrten/min","The optimizer is still running \u2014 press Stop first.":"Der Optimierer l\u00e4uft noch \u2014 dr\u00fccke zuerst Stopp.","Own server":"Eigener Server","Official":"Offiziell","Select a track first.":"W\u00e4hle zuerst eine Strecke.","No track file for this track \u2014 open the track in the game once.":"Keine Streckendatei f\u00fcr diese Strecke \u2014 \u00f6ffne die Strecke einmal im Spiel.","Goal must be above 0 seconds.":"Das Ziel muss \u00fcber 0 Sekunden liegen.","Loading the best run\u2026":"Beste Fahrt wird geladen\u2026","Optimizing\u2026":"Wird optimiert\u2026","Optimization failed: ":"Optimierung fehlgeschlagen: ","Goal reached \u2014 ":"Ziel erreicht \u2014 ","Stopped at ":"Gestoppt bei ","No improvement left \u2014 stopped at ":"Keine Verbesserung mehr \u2014 gestoppt bei ","No simulation worker yet \u2014 start a race once, then the game has a physics worker.":"Noch kein Simulations-Worker \u2014 starte einmal ein Rennen, dann hat das Spiel einen Physik-Worker.","This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again.":"Diese Fahrt l\u00e4sst sich mit der aktuell laufenden Physik nicht nachfahren. Setze Autogeschwindigkeit und Grip im Cheats-Tab zur\u00fcck und versuche es erneut.","The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.":"Der Optimierer l\u00e4dt die schnellste Fahrt der gew\u00e4hlten Rangliste, verschiebt dann einen Eingabe-Wechsel nach dem anderen und simuliert die Fahrt: was schneller macht, bleibt, was langsamer macht oder das Ziel verfehlt, wird zur\u00fcckgenommen. Er stoppt beim Ziel oder wenn keine einzelne Bewegung mehr hilft, und l\u00e4sst das Ergebnis im Fahrt-Editor."});
 Object.assign(DE,{"TAS \u2014 checkpoint by checkpoint":"TAS \u2014 Checkpoint f\u00fcr Checkpoint","stored as ":"gespeichert als "," (+0.01 s slack)":" (+0,01 s Puffer)","Simulate and the optimizer store a time 0.01 s slower than they measure, so the server's replay cannot come out faster than the run.":"Simulieren und der Optimierer speichern die Zeit 0,01 s langsamer als gemessen, damit die Pr\u00fcfung des Servers nicht schneller ausf\u00e4llt als die Fahrt.","Finish":"Ziel","The tuned run no longer reaches the finish \u2014 stopped at ":"Die optimierte Fahrt erreicht das Ziel nicht mehr \u2014 gestoppt bei ","Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.":"Checkpoint f\u00fcr Checkpoint: die Fahrt wird in Etappen optimiert \u2014 erst nur die Eingaben bis zum ersten Checkpoint, dann von diesem Ergebnis aus die bis zum zweiten, und so weiter, mit dem Ziel als letzter Etappe. Eine Etappe wird nach dem Frame bewertet, in dem ihr Checkpoint erreicht wird, also darf sie auch Bewegungen behalten, die den Rest der Fahrt langsamer machen."});
-Object.assign(DE,{"Next checkpoint":"N\u00e4chster Checkpoint","Skip the rest of this stage and start the next checkpoint.":"Den Rest dieser Etappe \u00fcberspringen und mit dem n\u00e4chsten Checkpoint beginnen.","step":"Schritt","pass":"Durchlauf","moves left":"Bewegungen \u00fcbrig","measuring\u2026":"wird gemessen\u2026"});
+Object.assign(DE,{"Next checkpoint":"N\u00e4chster Checkpoint","Skip the rest of this stage and start the next checkpoint.":"Den Rest dieser Etappe \u00fcberspringen und mit dem n\u00e4chsten Checkpoint beginnen.","step":"Schritt","pass":"Durchlauf","moves left":"Bewegungen \u00fcbrig","measuring\u2026":"wird gemessen\u2026","skipping\u2026":"wird \u00fcbersprungen\u2026"});
 // Moving a toggle changes the whole trajectory, so every try is a full simulation. The steps
 // grow only once a size stops finding anything: 1 frame first, as asked, then coarser sizes
 // so a goal far away is still reachable. 12 rounds per size stops a pair of toggles from
@@ -910,7 +910,7 @@ if(dt>=2e3){const inst=r.n*6e4/dt;r.rate=r.rate?r.rate*.6+inst*.4:inst,r.n=0,r.l
 r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
-const token={stop:!1,skip:!1,met:!1,sims:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
@@ -934,20 +934,21 @@ if(token.goal&&token.best+TIME_MARGIN<=token.goal)token.met=!0;
 // One stage of the search. It only tries the toggles that sit before the frame it tunes, since
 // a toggle after that point cannot change it.
 const runStage=async function(stage){
+token.busy=!0;
+try{
 for(const step of OPT_STEPS){
 if(token.stop||token.skip)return;
 for(let round=0;round<12;round++){
 if(token.stop||token.skip)return;
-let gain=!1;
+let gain=!1,done=0,total=0;
+for(let j=0;j<ev.length;j++)if(ev[j].f<=stage.frame)total++;
 for(let i=0;i<ev.length;i++){
 if(token.stop||token.skip)return;
 const e=ev[i];
 if(e.f>stage.frame)continue;
 // How far this pass is: the toggles before the stage's frame still to try after this one.
-let total=0,left=0;
-for(let j=0;j<ev.length;j++)if(ev[j].f<=stage.frame)total++;
-for(let j=i+1;j<ev.length;j++)if(ev[j].f<=stage.frame)left++;
-token.pass={step:step,round:round+1,left:left,total:total};
+done++;
+token.pass={step:step,round:round+1,left:Math.max(0,total-done),total:total};
 const back=Math.max(0,Math.round(e.f-step)),fwd=Math.max(0,Math.round(e.f+step));
 const tries=[];
 if(back!==e.f)tries.push({dir:-1,frame:back,worker:pair[0]});
@@ -975,7 +976,8 @@ if(!stage.index)token.best=stage.frame,token.open=!1,apply();
 onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame});
 gain=!0;
 }else onStep&&onStep(token,null)}
-if(!gain)break}}};
+if(!gain)break}}
+}finally{token.busy=!1}};
 // TAS runs the search in stages: one per checkpoint in turn, then the finish. A stage is scored
 // by the frame its own checkpoint is crossed on, so a move that helps reach it is kept even
 // when the rest of the run comes out slower; the next stage then starts from that result.
@@ -984,12 +986,16 @@ let next=1,guard=0;
 while(!token.stop&&guard++<64){
 const target=(tas&&token.cp.length>=next)?token.cp[next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
-token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0};
+// Busy is set before the stage is announced, so the panel draws the stage as skippable from
+// its first frame instead of a repaint later.
+token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0},token.busy=!0;
 onStep&&onStep(token,{stageStart:!0,cp:stage.index});
 await runStage(stage);
 if(token.stop)break;
 // Next checkpoint was pressed: the rest of this stage is dropped, the search goes on.
 if(token.skip)token.skip=!1;
+token.busy=!1;
+onStep&&onStep(token,{stageEnd:!0,cp:stage.index});
 // Measured out to a generous cap, so the next stage gets its own checkpoint frames even when
 // this one came out slower.
 const cap=Math.max(30000,Math.round(Math.max(token.best,stage.frame)*4));
@@ -1083,7 +1089,12 @@ splitsEl.style.maxHeight="120px";
 const progRow=el("div","pt-row"),progEl=el("span","pt-count","");
 const nextBtn=el("button","pt-mini",tr("Next checkpoint"));
 nextBtn.type="button",nextBtn.disabled=!0,nextBtn.title=tr("Skip the rest of this stage and start the next checkpoint.");
-nextBtn.addEventListener("click",(ev=>{ev.preventDefault();if(optSearch&&optSearch.stage&&!optSearch.skip)optSearch.skip=!0,nextBtn.disabled=!0}));
+nextBtn.addEventListener("click",(ev=>{ev.preventDefault();
+// Only a stage that is really trying moves can be cut short: a click while the run is being
+// re-measured would otherwise be kept and swallow the whole next stage.
+if(!optSearch||!optSearch.busy||!optSearch.stage||optSearch.skip)return;
+optSearch.skip=!0,nextBtn.disabled=!0;
+progEl.textContent=(optSearch.stage?"CP "+optSearch.stage+"/"+(optSearch.stages-1):tr("Finish"))+" \u00b7 "+tr("skipping\u2026")}));
 progRow.appendChild(progEl),progRow.appendChild(nextBtn);
 pane.appendChild(splitsEl),pane.appendChild(progRow);
 const status=el("div","pt-status",""),list=el("div","pt-list","");
@@ -1110,8 +1121,11 @@ splitsEl.appendChild(row)};
 for(const r of rows)add((r.active?"\u25b8 ":"")+"CP "+r.index,r.frame,r.active,live&&r.index>tk.stage);
 if(fin)add(tr("Finish"),fin,!1,!1)}
 const p=tk.pass||{step:0,round:0,left:0,total:0};
-progEl.textContent=(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish"))+(p.step?" \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+tr("pass")+" "+p.round+"/12 \u00b7 "+p.left+"/"+p.total+" "+tr("moves left"):" \u00b7 "+tr("measuring\u2026"));
-nextBtn.disabled=!(tk===optSearch&&!!tk.stage&&!tk.skip)};
+const line=(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish"))+(tk.skip?" \u00b7 "+tr("skipping\u2026"):tk.busy&&p.step?" \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+tr("pass")+" "+p.round+"/12 \u00b7 "+p.left+"/"+p.total+" "+tr("moves left"):" \u00b7 "+tr("measuring\u2026"));
+if(progEl.textContent!==line)progEl.textContent=line;
+// The stage is drawn only when it can be skipped, so the button never looks live while the
+// run is being re-measured.
+nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
 pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
 const paintBest=()=>{
@@ -1134,17 +1148,18 @@ say(tr("Optimizing\u2026"),!0),paintBest();
 let lastSay=0;
 const token=await optimizeRun(id,goal,(function(tk,step){
 const now=Date.now();
-paintTas(tk);
 if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
 top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+step.key+" "+(step.delta>0?"+":"")+step.delta+" ms"));
 top.appendChild(el("span","pt-rtime",fmtTime((step.frame||tk.best)+(step.cp?0:TIME_MARGIN))));
 row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight,paintBest()}
-else if(now-lastSay<250)return;
+else if(!step&&now-lastSay<250)return;
 lastSay=now;
+paintTas(tk);
 const secs=Math.max(0,Math.round((now-tk.start)/1e3));
 say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs/min")+" \u00b7 "+tr("best")+" "+fmtTime(tk.best+TIME_MARGIN)+(tk.stages>1?" \u00b7 "+(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish")):"")+(tk.goal?" \u00b7 "+tr("goal")+" "+fmtTime(tk.goal):"")+" \u00b7 "+secs+" s",!0);
 }),!!tasIn.checked);
+paintTas(token);
 const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
 say((token.met?tr("Goal reached \u2014 "):token.open?tr("The tuned run no longer reaches the finish \u2014 stopped at "):token.stop?tr("Stopped at "):tr("No improvement left \u2014 stopped at "))+fmtTime(token.best+TIME_MARGIN)+" \u00b7 "+token.log.length+" "+tr("improvements")+" \u00b7 "+token.sims+" "+tr("simulations")+" \u00b7 "+Math.round(token.sims/(secs/60))+" "+tr("runs/min")+" \u00b7 "+secs+" s",!0);
 }catch(err){say(tr("Optimization failed: ")+((err&&err.message)||err),!0)}
@@ -1161,7 +1176,7 @@ const o=document.createElement("option");o.value=id,o.textContent=trackLabel(id)
 if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.trackId;
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
-window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,skip:!!optSearch.skip,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
+window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,busy:!!optSearch.busy,skip:!!optSearch.skip,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
 function buildMoveTab(pane){
 const head=el("div","pt-row"),count=el("span","pt-count",""),undo=el("button","pt-mini","Undo");undo.type="button";
 head.appendChild(count),head.appendChild(undo),pane.appendChild(head);
