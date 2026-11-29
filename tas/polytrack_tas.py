@@ -89,6 +89,11 @@ PACK_SNIPPET = r"""(()=>{
     return post.call(this, m, t);
   };
   window.__ptPackSave = () => {
+    if (!window.__ptPack.init) {
+      console.warn("PolyMod: no Init captured yet - reload the tab, paste this snippet right away, " +
+        "then start a race so the game creates its simulation");
+      return "";
+    }
     const text = JSON.stringify(window.__ptPack);
     console.log("PolyMod: pack is " + text.length + " bytes; it is on the clipboard now");
     try { copy(text); } catch (e) {}
@@ -866,8 +871,15 @@ def load_pack(path):
             pack = json.load(handle)
         except ValueError:
             raise SystemExit("%s is not valid JSON - capture the pack again." % path)
-    if not isinstance(pack, dict) or not pack.get("init"):
-        raise SystemExit("%s is not a physics pack (it has no init message).\n\n%s" % (path, PACK_SNIPPET))
+    if not isinstance(pack, dict) or ("tracks" not in pack and "saves" not in pack):
+        raise SystemExit("%s is not a physics pack.\n\n%s" % (path, PACK_SNIPPET))
+    if not pack.get("init"):
+        raise SystemExit(
+            "%s has the track, but no Init message, so the physics cannot start.\n\n"
+            "The game only sends Init when it creates its simulation worker, so the snippet has to be\n"
+            "installed before that: reload the game tab, paste the snippet right away, then start a\n"
+            "race (\"physics pack armed\"), press Optimize once on your track, and run __ptPackSave()."
+            % path)
     if not (pack.get("tracks") or pack.get("saves") or []):
         raise SystemExit("%s has no track data yet. In the game, press Optimize once on the track "
                          "you want, then capture the pack again." % path)
@@ -882,6 +894,11 @@ def parse_run(text):
         data = json.loads(text)
     except ValueError:
         raise SystemExit("The clipboard does not hold a PolyMod run (expected the JSON the game copies).")
+    if isinstance(data, dict) and ("tracks" in data or "saves" in data) and not data.get("recording"):
+        raise SystemExit(
+            "The clipboard holds the physics pack, not a run.\n\n"
+            "Save it as tas/pack.json (the tool reads it from there), then press \"Copy run\" in the\n"
+            "game's Move editor and run this again.")
     if not isinstance(data, dict) or not data.get("recording") or not data.get("trackId"):
         raise SystemExit("That JSON is not a run: it has no trackId/recording.")
     return data
