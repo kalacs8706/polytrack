@@ -1,0 +1,5 @@
+{
+  "entrypoint": "brain.js",
+  "compatibilityDate": "2026-01-01",
+  "modules": [{ "name": "brain.js", "type": "esm", "path": "./brain.js" }]
+}

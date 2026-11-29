@@ -34,5 +34,6 @@ admin-password-lite.txt
 /polytrack-lite.zip
 /polytrack-web.zip
 /tas/pack.json
+/tas/brain.json
 __pycache__/
 *.pyc

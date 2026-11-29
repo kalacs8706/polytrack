@@ -305,9 +305,12 @@ class PhysicsError(RuntimeError):
 
 
 class Host:
-    def __init__(self, node, host_js, root, speed, pack):
+    def __init__(self, node, host_js, root, speed, pack, realtime=False):
         """pack is the pack dict, or the path of the pack file (one 20 MB pack is not copied per
-        worker over a pipe: every worker reads the file itself)."""
+        worker over a pipe: every worker reads the file itself).
+
+        realtime starts the worker's own control loop, which the brain drives one frame at a
+        time; the optimizer only replays recordings and leaves it off."""
         env = dict(os.environ)
         env["PT_SPEED"] = str(max(1, min(4, int(speed or 1))))
         if root:
@@ -321,6 +324,8 @@ class Host:
         )
         message = ({"cmd": "pack", "packPath": pack} if isinstance(pack, str)
                    else {"cmd": "pack", "pack": pack})
+        if realtime:
+            message["realtime"] = True
         reply = self.call(message)
         if not reply.get("ok"):
             self.close()
@@ -362,11 +367,11 @@ class Pool:
         self._pick = threading.Lock()
 
     @classmethod
-    def start(cls, count, node, host_js, root, speed, pack):
+    def start(cls, count, node, host_js, root, speed, pack, realtime=False):
         hosts = []
         try:
             for _ in range(max(1, count)):
-                hosts.append(Host(node, host_js, root, speed, pack))
+                hosts.append(Host(node, host_js, root, speed, pack, realtime))
         except Exception:
             for host in hosts:
                 host.close()
