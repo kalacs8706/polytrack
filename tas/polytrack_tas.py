@@ -23,7 +23,8 @@ of the car. Those come from the game's models, so they are captured once from th
   3. Start a race (any race) so the worker is created, then drive or quit: the snippet grabs the
      Init message. Then press "Optimize" once with the track you want loaded, so the snippet also
      grabs that track's data (including the terrain the game sends with it).
-  4. Run `__ptPackSave()` and save the file as tas/pack.json (or paste it when asked).
+  4. Run `__ptPackSave()` and save the file as tas/pack.json (or `__ptPackDownload()` for a big
+     track, which writes the file directly instead of putting megabytes through the clipboard).
 
 After that the tool runs offline at full speed: `--workers N` host processes, one simulation at a
 time each, one per CPU core, because the physics is single-threaded per world.
@@ -95,9 +96,33 @@ PACK_SNIPPET = r"""(()=>{
       return "";
     }
     const text = JSON.stringify(window.__ptPack);
+    const mb = text.length / 1048576;
+    if (mb > 2) {
+      console.warn("PolyMod: this pack is " + mb.toFixed(1) + " MB - too big to paste comfortably; " +
+        "run __ptPackDownload() instead and save the downloaded file as tas/pack.json");
+    }
     console.log("PolyMod: pack is " + text.length + " bytes; it is on the clipboard now");
     try { copy(text); } catch (e) {}
     return text;
+  };
+  window.__ptPackDownload = (name) => {
+    if (!window.__ptPack.init) {
+      console.warn("PolyMod: no Init captured yet - reload the tab, paste this snippet right away, " +
+        "then start a race so the game creates its simulation");
+      return "";
+    }
+    const text = JSON.stringify(window.__ptPack);
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name || "pack.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    console.log("PolyMod: " + (text.length / 1048576).toFixed(1) + " MB written to " + a.download +
+      " - move it to tas/pack.json in the repo");
+    return text.length;
   };
   console.log("PolyMod: hook installed - start a race, then press Optimize once on your track");
 })()"""
@@ -272,6 +297,8 @@ class PhysicsError(RuntimeError):
 
 class Host:
     def __init__(self, node, host_js, root, speed, pack):
+        """pack is the pack dict, or the path of the pack file (one 20 MB pack is not copied per
+        worker over a pipe: every worker reads the file itself)."""
         env = dict(os.environ)
         env["PT_SPEED"] = str(max(1, min(4, int(speed or 1))))
         if root:
@@ -283,7 +310,9 @@ class Host:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, bufsize=1, env=env,
         )
-        reply = self.call({"cmd": "pack", "pack": pack})
+        message = ({"cmd": "pack", "packPath": pack} if isinstance(pack, str)
+                   else {"cmd": "pack", "pack": pack})
+        reply = self.call(message)
         if not reply.get("ok"):
             self.close()
             raise PhysicsError(reply.get("error") or "physics host refused the pack")
@@ -960,7 +989,7 @@ def main(argv=None):
     elif args.goal:
         goal = int(round(args.goal * 1000))
 
-    pack = load_pack(args.pack)
+    load_pack(args.pack)
     speed = args.speed if args.speed else (run.get("cheatSpeed") or 1)
     workers = args.workers or (os.cpu_count() or 1)
     workers = max(1, min(workers, 16))
@@ -970,7 +999,7 @@ def main(argv=None):
         workers, "" if workers == 1 else "s"), flush=True)
 
     try:
-        pool = Pool.start(workers, args.node, host_js, root, speed, pack)
+        pool = Pool.start(workers, args.node, host_js, root, speed, os.path.abspath(args.pack))
     except PhysicsError as exc:
         raise SystemExit("physics: " + str(exc))
 

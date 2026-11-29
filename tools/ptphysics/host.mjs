@@ -211,7 +211,7 @@ async function handle(msg) {
   }
   if (msg.cmd === "pack") {
     if (!(await wasmReady())) throw new Error("physics wasm did not compile");
-    const pack = msg.pack || {};
+    const pack = msg.pack || (msg.packPath ? JSON.parse(fs.readFileSync(msg.packPath, "utf8")) : {});
     if (pack.init) startWorld(pack.init);
     const ids = [];
     const entries = [];
