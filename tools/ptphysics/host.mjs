@@ -36,6 +36,7 @@ import path from "node:path";
 import vm from "node:vm";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { FEATURE_COUNT, parseCarState, featuresOf, policyForward } from "./brain.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = process.env.PT_ROOT ? path.resolve(process.env.PT_ROOT) : path.resolve(here, "../..");
@@ -290,95 +291,8 @@ function verify(entry, recording, target) {
 }
 
 // ---- driving: the network picks the keys, the worker's own loop simulates -------------------
-const FEATURE_COUNT = 18;
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-
-// The 227-byte car state the worker posts every frame. The offsets are the ones the worker's
-// own trace hook uses: flag bit 2 marks the finish, 12/13 hold the checkpoint index, and the
-// pose starts at 14 (at 17 once the finish flag is set).
-function parseCarState(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const view = new DataView(buffer);
-  const flags = bytes[11];
-  const offset = 14 + (2 & flags ? 3 : 0);
-  return {
-    frame: bytes[4] | (bytes[5] << 8) | (bytes[6] << 16),
-    speed: view.getFloat32(7, true),
-    flags,
-    finished: !!(2 & flags),
-    cp: bytes[12] | (bytes[13] << 8),
-    x: view.getFloat32(offset, true),
-    y: view.getFloat32(offset + 4, true),
-    z: view.getFloat32(offset + 8, true),
-    qx: view.getFloat32(offset + 12, true),
-    qy: view.getFloat32(offset + 16, true),
-    qz: view.getFloat32(offset + 20, true),
-    qw: view.getFloat32(offset + 24, true),
-  };
-}
-
-function headingOf(state) {
-  // The car's +Z axis, the same basis the worker's trace hook derives from the quaternion.
-  return [2 * (state.qx * state.qz + state.qw * state.qy),
-          1 - 2 * (state.qx * state.qx + state.qy * state.qy)];
-}
-
-// What the network sees: where the car is, which way it points, how it is moving, which
-// checkpoint it is on and which keys it was holding. Positions are in world metres, so a
-// brain belongs to one track - it learns that track's corners by heart.
-function featuresOf(state, prev, bits) {
-  const [fx, fz] = headingOf(state);
-  const [pfx, pfz] = prev ? headingOf(prev) : [fx, fz];
-  let along = 0, side = 0, turn = 0;
-  if (prev) {
-    const dx = state.x - prev.x;
-    const dz = state.z - prev.z;
-    along = dx * fx + dz * fz;
-    side = -dx * fz + dz * fx;
-    turn = Math.atan2(pfx * fz - pfz * fx, pfx * fx + pfz * fz);
-  }
-  return [
-    clamp(state.speed / 50, -1, 1),
-    clamp(state.x / 1000, -4, 4),
-    clamp(state.z / 1000, -4, 4),
-    clamp(state.y / 100, -1, 1),
-    fx,
-    fz,
-    -fz,
-    fx,
-    clamp(side * 50, -3, 3),
-    clamp(along * 20, -3, 3),
-    clamp(turn * 4, -1, 1),
-    clamp(state.cp / 8, 0, 1),
-    bits & 1 ? 1 : -1,
-    bits & 2 ? 1 : -1,
-    bits & 4 ? 1 : -1,
-    bits & 8 ? 1 : -1,
-    clamp(state.frame / 20000, 0, 1),
-    1,
-  ];
-}
-
-// Same layout the trainer writes: w1 (in x hid, input-major), b1, w2 (hid x 4, hidden-major), b2.
-function policyForward(policy, x) {
-  const inputs = policy.in | 0;
-  const hidden = policy.hid | 0;
-  const w = policy.w;
-  const hid = new Array(hidden);
-  for (let h = 0; h < hidden; h++) {
-    let sum = w[inputs * hidden + h];
-    for (let i = 0; i < inputs; i++) sum += w[i * hidden + h] * x[i];
-    hid[h] = Math.tanh(sum);
-  }
-  const at = inputs * hidden + hidden;
-  let bits = 0;
-  for (let o = 0; o < 4; o++) {
-    let sum = w[at + hidden * 4 + o];
-    for (let h = 0; h < hidden; h++) sum += w[at + h * 4 + o] * hid[h];
-    if (1 / (1 + Math.exp(-sum)) > 0.5) bits |= 1 << o;
-  }
-  return bits;
-}
+// The features and the forward pass live in brain.mjs, which is inlined into the shipped
+// worker as well: the browser and this trainer run the same network on the same numbers.
 
 function spawnCar(entry, recording) {
   entry.mountainVertices = toF32(entry.mountainVertices || [], "mountain");

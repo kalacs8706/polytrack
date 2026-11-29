@@ -271,6 +271,40 @@ def describe(result):
 # ---------------------------------------------------------------------------------------------
 # Training
 # ---------------------------------------------------------------------------------------------
+def self_check(pool, track_id, policy, cap):
+    """Drive one run with the current brain and replay its keys on the same physics.
+
+    This is deliberately cheap and deliberately first: before any training, it proves that a
+    run the network drives can be written down as a recording and lands on exactly the same
+    frame when the game replays it. If that fails, every later comparison would be built on a
+    run the track cannot reproduce (or the game cannot submit), so training stops here.
+    """
+    result = check(pool.hosts[0].call({
+        "cmd": "drive", "trackId": track_id, "policy": policy, "cap": cap,
+    }), "driving the self-check run")
+    frames = int(result.get("frames") or 0)
+    if frames <= 0:
+        raise BrainError("self-check: the driven run recorded no frames")
+    recording = tas.encode_events(events_from_controls(result.get("controls")))
+    replay = check(pool.hosts[0].call({
+        "cmd": "verify", "trackId": track_id, "recording": recording,
+        "target": max(2, frames),
+    }), "replaying the self-check run")
+    same = (int(replay.get("frames") or 0) == frames
+            and bool(replay.get("finished")) == bool(result.get("finished")))
+    if not same:
+        raise BrainError(
+            "self-check failed: the run the brain drove (%s, finished=%s) replays as %s "
+            "(finished=%s). Its keys do not reproduce on this track, so training here would "
+            "build on a run the game will not accept. Rebuild the host bundle from the game "
+            "version you play and try again." % (
+                tas.fmt_time(frames), bool(result.get("finished")),
+                tas.fmt_time(int(replay.get("frames") or 0)),
+                bool(replay.get("finished"))))
+    print("self-check: driven %s, replays to the same frame" % describe(result), flush=True)
+    return result
+
+
 def train_clone(brain, samples, epochs=3, rate=0.02, momentum=0.9, limit=6000, log=print):
     """Behaviour cloning: fit the keys that were held to the state the car was in."""
     if not samples:
@@ -510,6 +544,13 @@ def main(argv=None):
         if brain is None:
             brain = Brain(inputs, args.hidden, track_id=track_id)
         brain.track_id = track_id
+
+        # Cheap proof that a driven run can be written down and replayed here, before any
+        # training: one short drive, its keys encoded as a recording, replayed on the same
+        # physics. Only the frame count has to match, not the time.
+        print("self-check: driving one run with the current brain...", flush=True)
+        self_check(pool, track_id, brain.policy(), min(cap, 8000))
+        brain.runs += 1
 
         if seeds and not args.resume:
             samples = []

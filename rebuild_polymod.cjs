@@ -117,4 +117,7 @@ if(!w.includes('__ptAutoCtl')){
   w=w.replace(MSG,'const r=i.data;if(r&&void 0!==r.ptAutoRec){try{const _d=Qa.deserialize(r.ptAutoRec);self.__ptAutoCtl=_d&&_d.getControls?function(f){try{return _d.getControls(f)}catch(e){return null}}:null}catch(e){self.__ptAutoCtl=null}try{postMessage({ptAutoReady:!!self.__ptAutoCtl})}catch(e){}return}switch(r.messageType){case Ki.Init:');
   console.log('autopilot hooks: patched');
 }else console.log('autopilot hooks: present');
+// The brain hook shares its features with tools/ptphysics/brain.mjs, so it is applied
+// here too: a full rebuild from the extracted game must end up like build_brain.cjs.
+w=require('./tools/ptphysics/patch_brain.cjs').patchWorker(w).text;
 fs.writeFileSync(WB,w);
