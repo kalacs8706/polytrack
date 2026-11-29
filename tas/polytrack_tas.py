@@ -664,27 +664,22 @@ class Search:
         return frame if frame < cap else 0
 
     def _survives(self, stage, events):
-        """Winning a checkpoint by killing the car a moment later is not a gain.
+        """A stage may only keep a move that still finishes the run.
 
-        A staged search keeps a checkpoint stage as long as its own checkpoint comes earlier, so a
-        move that stops the run right after that checkpoint is "better" until the next full
-        measurement, where it has to be thrown away: the run never reaches the following
-        checkpoint, the checkpoint list shrinks to the ones it still reaches, and the rest of the
-        stage is wasted. Simulate a little past the next checkpoint and only keep the move when
-        the run gets there (or over the finish).
+        The stage itself is scored by its own checkpoint, so a move that wins that checkpoint and
+        then throws the car off two corners later looks like a gain until the full measurement,
+        which then has to drop the whole stage - and the next stage repeats it, so nothing is ever
+        banked. Reaching only the next checkpoint is not enough either (measured on a real run:
+        CP 1 won, CP 2 reached, gone before CP 3). One extra simulation over the finish line per
+        kept move is cheap next to wasting every stage.
         """
         index = stage["index"]
         if not index:
             return True
-        nxt = self.cps[index] if index < len(self.cps) else None
-        cap = int(nxt["frame"] * 1.5) + 1200 if nxt else max(30000, int(self.best * 3))
-        reply = self.pool.verify(self.track_id, encode_events(events), max(2, cap))
+        reply = self.pool.verify(self.track_id, encode_events(events),
+                                 max(30000, int(round(self.best * 3))))
         self.sims += 1
-        if reply.get("finished"):
-            return True
-        if not nxt:
-            return False
-        return bool(checkpoint_frame(reply, nxt["index"]))
+        return bool(reply.get("finished")) and bool(checkpoint_frame(reply, index))
 
     def _measure(self, events, cap):
         reply = self.pool.verify(self.track_id, encode_events(events), max(2, int(math.floor(cap))))
@@ -884,6 +879,7 @@ class Search:
         self._say("start")
         index = 1
         guard = 0
+        empty = 0
         while guard < 64:
             guard += 1
             if self.goal and self.best + TIME_MARGIN <= self.goal:
@@ -895,6 +891,7 @@ class Search:
                      else {"index": 0, "frame": (max(30000, int(round(self.best * 4))) if self.open else self.best)})
             self.stage = stage["index"]
             self.stages = len(self.cps) + 1 if self.tas else 0
+            start_frames = self.best
             for attempt in range(3):
                 stage = dict(stage)  # the stage's frame follows every move the search keeps
                 before = {"frames": self.best, "events": [dict(e) for e in self.events],
@@ -927,6 +924,18 @@ class Search:
                 self.blocked.update(self.kept)
                 print("   stage did not finish - retrying without the %d move%s that broke it"
                       % (len(self.kept), "" if len(self.kept) == 1 else "s"), flush=True)
+            if self.best < start_frames:
+                empty = 0
+            elif stage["index"]:
+                # A checkpoint stage may only keep moves that still finish the run, so a track whose
+                # tail is fragile after the checkpoint gives it nothing at all. Scoring the whole run
+                # is slower per move but always has something to climb.
+                empty += 1
+                if empty == 2:
+                    print("   staged search keeps finding nothing that still finishes - "
+                          "--method whole scores every move by the finish time instead", flush=True)
+            else:
+                empty = 0
             self._say("CP %d" % self.stage if self.stage else "finish")
             if self.goal and self.best + TIME_MARGIN <= self.goal and not self.open:
                 break
