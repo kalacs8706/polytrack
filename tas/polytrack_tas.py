@@ -101,15 +101,30 @@ PACK_SNIPPET = r"""(()=>{
   P.postMessage = function (m, t) {
     try {
       if (m && m.messageType === 0 && !window.__ptPack.init) {
-        window.__ptPack.init = JSON.parse(JSON.stringify(m));
-        console.log("PolyMod: physics pack armed - now load the track you want");
+        const flat = (v) => (v && typeof v.length === "number" ? Array.from(v) : v);
+        window.__ptPack.init = {
+          version: m.version,
+          isRealtime: false,
+          carMassOffset: m.carMassOffset,
+          carCollisionShapeVertices: flat(m.carCollisionShapeVertices),
+          trackParts: (m.trackParts || []).map((p) => ({
+            id: p.id,
+            vertices: flat(p.vertices),
+            detector: p.detector ? { type: p.detector.type, center: flat(p.detector.center), size: flat(p.detector.size) } : null,
+            startOffset: flat(p.startOffset),
+          })),
+        };
+        console.log("PolyMod: physics pack armed (" + window.__ptPack.init.trackParts.length +
+          " parts) - now load the track you want");
       }
       if (m && m.messageType === 1 && typeof m.trackData === "string") {
         const known = window.__ptPack.tracks.some((x) => x.save === m.trackData);
         if (!known) {
           window.__ptPack.tracks.push({
             save: m.trackData,
-            mountainVertices: m.mountainVertices,
+            mountainVertices: Array.isArray(m.mountainVertices)
+              ? m.mountainVertices
+              : Array.from(m.mountainVertices || []),
             mountainOffset: m.mountainOffset,
           });
         }

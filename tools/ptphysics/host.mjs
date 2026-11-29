@@ -155,19 +155,53 @@ function send(msg) {
 const tracks = new Map();
 let worldReady = false;
 
+// The game sends typed arrays, which JSON cannot carry: it turns a Float32Array into a plain
+// array of numbers, or - after a stringify/parse - into {"0":..,"1":..}. The worker reads
+// `vertices.byteLength` and feeds the buffer straight to the physics wasm, so a plain array here
+// writes past the allocation and kills the world with "memory access out of bounds".
+function toF32(value, what) {
+  if (value instanceof Float32Array) return value;
+  if (Array.isArray(value)) return Float32Array.from(value);
+  if (value && typeof value === "object") {
+    const count = typeof value.length === "number" ? value.length : Object.keys(value).length;
+    if (!count) throw new Error(what + " has no vertex data");
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) out[i] = Number(value[i]);
+    return out;
+  }
+  throw new Error(what + " is not a vertex list");
+}
+
 function startWorld(init) {
-  const parts = init.trackParts || [];
-  const hull = init.carCollisionShapeVertices || [];
+  const raw = init.trackParts || [];
+  const parts = raw.map((part, i) => {
+    const vertices = toF32(part && part.vertices, "track part " + i);
+    if (vertices.length % 9) {
+      throw new Error("track part " + i + " has " + vertices.length + " floats, which is not a whole number of triangles");
+    }
+    return {
+      id: Number(part.id),
+      vertices,
+      detector: part.detector || null,
+      startOffset: part.startOffset || null,
+    };
+  });
+  const hull = toF32(init.carCollisionShapeVertices, "car collision shape");
   if (!parts.length) throw new Error("pack has no track parts");
   if (!hull.length) throw new Error("pack has no car collision shape");
-  send({
-    messageType: 0,
-    version: "0.6.3",
-    isRealtime: false,
-    trackParts: parts,
-    carCollisionShapeVertices: hull,
-    carMassOffset: Number(init.carMassOffset) || 0.6,
-  });
+  try {
+    send({
+      messageType: 0,
+      version: "0.6.3",
+      isRealtime: false,
+      trackParts: parts,
+      carCollisionShapeVertices: hull,
+      carMassOffset: Number(init.carMassOffset) || 0.6,
+    });
+  } catch (e) {
+    throw new Error("the physics rejected the pack (" + parts.length + " track parts, " + hull.length +
+      " car hull floats): " + String((e && e.message) || e));
+  }
   worldReady = true;
   return parts.length;
 }
@@ -241,6 +275,7 @@ async function handle(msg) {
     if (!worldReady) throw new Error("no physics pack loaded");
     const entry = tracks.get(msg.trackId) || (msg.trackSave ? { save: msg.trackSave } : null);
     if (!entry) throw new Error("unknown track " + msg.trackId);
+    entry.mountainVertices = toF32(entry.mountainVertices || [], "mountain");
     const r = await verify(entry, msg.recording, msg.target);
     return { ok: true, ...r };
   }
