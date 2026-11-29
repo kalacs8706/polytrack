@@ -663,6 +663,29 @@ class Search:
         frame = max(1, int(round(reply["frames"])) - 1)
         return frame if frame < cap else 0
 
+    def _survives(self, stage, events):
+        """Winning a checkpoint by killing the car a moment later is not a gain.
+
+        A staged search keeps a checkpoint stage as long as its own checkpoint comes earlier, so a
+        move that stops the run right after that checkpoint is "better" until the next full
+        measurement, where it has to be thrown away: the run never reaches the following
+        checkpoint, the checkpoint list shrinks to the ones it still reaches, and the rest of the
+        stage is wasted. Simulate a little past the next checkpoint and only keep the move when
+        the run gets there (or over the finish).
+        """
+        index = stage["index"]
+        if not index:
+            return True
+        nxt = self.cps[index] if index < len(self.cps) else None
+        cap = int(nxt["frame"] * 1.5) + 1200 if nxt else max(30000, int(self.best * 3))
+        reply = self.pool.verify(self.track_id, encode_events(events), max(2, cap))
+        self.sims += 1
+        if reply.get("finished"):
+            return True
+        if not nxt:
+            return False
+        return bool(checkpoint_frame(reply, nxt["index"]))
+
     def _measure(self, events, cap):
         reply = self.pool.verify(self.track_id, encode_events(events), max(2, int(math.floor(cap))))
         self.sims += 1
@@ -717,7 +740,8 @@ class Search:
                             frames.append(frame if frame < stage["frame"] else 0)
                         else:
                             frames.append(0)
-                    kept = next((j for j, f in enumerate(frames) if f and f < stage["frame"]), -1)
+                    kept = next((j for j, f in enumerate(frames)
+                                 if f and f < stage["frame"] and self._survives(stage, copies[j])), -1)
                     if kept >= 0:
                         self.kept.append("algo:%d:%s:%d" % (i, e["k"], tries[kept]))
                         was = e["f"]
@@ -820,7 +844,7 @@ class Search:
                 used += 1
                 frame = self._run_try(self.events, stage["frame"], stage)
                 self.ai.learn(ai_features(p, stage, self), ai_target(stage, frame))
-                if frame and frame < stage["frame"]:
+                if frame and frame < stage["frame"] and self._survives(stage, self.events):
                     self.kept.append(p["sig"])
                     previous = stage["frame"]
                     stage["frame"] = frame
