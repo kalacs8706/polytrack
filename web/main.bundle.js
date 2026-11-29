@@ -753,7 +753,9 @@ try{
 const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(en.id));
 const rec=d&&d[0];
 if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("recording not available");
-loadRun({trackId:curTrack.id,source:en.nickname||"?",frames:en.frames||rec.frames||0,recording:rec.recording,carStyle:rec.carStyle||p.carStyle||"",cheatSpeed:en.cheatSpeed,cheatGrip:en.cheatGrip,src:copySrc});
+// The car style is the driver's, not the run's: the entry is submitted under your profile, so
+// it carries your paint, not the paint of the run you copied.
+loadRun({trackId:curTrack.id,source:en.nickname||"?",frames:en.frames||rec.frames||0,recording:rec.recording,carStyle:p.carStyle||"",cheatSpeed:en.cheatSpeed,cheatGrip:en.cheatGrip,src:copySrc});
 say(tr("Loaded ")+(en.nickname||"?")+tr(" \u2014 edit the moves, then press Submit."),!0);
 try{paint&&paint()}catch(e){}
 showTab("Move editor")
@@ -1290,7 +1292,7 @@ if(!en)throw new Error(tr("No leaderboard entries for this track yet."));
 const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(en.id));
 const rec=d&&d[0];
 if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("recording not available");
-loadRun({trackId:trackId,source:en.nickname||"?",frames:en.frames||rec.frames||0,recording:rec.recording,carStyle:rec.carStyle||"",cheatSpeed:en.cheatSpeed,cheatGrip:en.cheatGrip,src:copySrc});
+loadRun({trackId:trackId,source:en.nickname||"?",frames:en.frames||rec.frames||0,recording:rec.recording,carStyle:(ownProfile()||{}).carStyle||"",cheatSpeed:en.cheatSpeed,cheatGrip:en.cheatGrip,src:copySrc});
 return en}
 function buildOptTab(pane){
 const sel=document.createElement("select");
@@ -1519,7 +1521,7 @@ body.set("version","0.6.3");
 body.set("userToken",p.token);
 body.set("nickname",p.nickname||"Racer");
 p.countryCode&&body.set("countryCode",p.countryCode);
-body.set("carStyle",moveRun.carStyle||p.carStyle||"");
+body.set("carStyle",p.carStyle||moveRun.carStyle||"");
 body.set("trackId",moveRun.trackId);
 body.set("frames",String(Math.max(1,Math.floor(moveRun.frames))));
 body.set("recording",encodeMoves(moveRun.events));
@@ -1827,6 +1829,7 @@ requestAnimationFrame(loop);
 }
 "loading"===document.readyState?document.addEventListener("DOMContentLoaded",buildUI):buildUI();
 })();
+
 
 
 
