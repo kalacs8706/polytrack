@@ -805,10 +805,14 @@ if(L.length&&L[L.length-1]===f)L.pop();else if(!L.length||L[L.length-1]<f)L.push
 const out=new A(lists).serialize();
 if("string"!=typeof out||!out)throw new Error("serialize failed");
 return out}
+// Where the next submit goes. A loaded run seeds it from the board it came from, and the Move
+// editor's selector can change it.
+let submitSrc="mine";
 function loadRun(run){
 const frames=Math.max(1,Math.floor(Number(run.frames)||1));
 const events=decodeMoves(run.recording);
 moveRun={trackId:run.trackId,source:run.source,frames:frames,baseFrames:frames,recording:run.recording,carStyle:run.carStyle||"",cheatSpeed:run.cheatSpeed,cheatGrip:run.cheatGrip,src:run.src||"mine",events:events};
+submitSrc="official"===moveRun.src?"official":"mine";
 return moveRun}
 window.__ptMoveProbe=()=>moveRun?{trackId:moveRun.trackId,frames:moveRun.frames,events:moveRun.events.length,redecoded:decodeMoves(encodeMoves(moveRun.events)).length,source:moveRun.source,head:moveRun.events.slice(0,3).map((e=>e.f))}:null;
 // Rebuild the event list from the toggle lists, using the encoder's own rules (sorted per
@@ -1475,6 +1479,22 @@ if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.track
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
 window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
+Object.assign(DE,{"Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
+// A run as text: enough to rebuild it here or in another browser, and to submit it again.
+function runToText(){
+if(!moveRun)return"";
+return JSON.stringify({polyMod:1,trackId:moveRun.trackId,frames:moveRun.frames,recording:encodeMoves(moveRun.events),source:moveRun.source||"",carStyle:moveRun.carStyle||"",cheatSpeed:moveRun.cheatSpeed,cheatGrip:moveRun.cheatGrip,src:moveRun.src||"mine"})}
+function loadRunText(text){
+let d;
+try{d=JSON.parse(String(text||"").trim())}catch(e){throw new Error(tr("That text is not a run."))}
+const frames=d&&Math.floor(Number(d.frames));
+if(!d||"object"!=typeof d||"string"!=typeof d.recording||!d.recording||"string"!=typeof d.trackId||!d.trackId||!isFinite(frames)||frames<1)throw new Error(tr("That text is not a run."));
+loadRun({trackId:d.trackId,source:d.source||tr("pasted run"),frames:frames,recording:d.recording,carStyle:d.carStyle||(ownProfile()||{}).carStyle||"",cheatSpeed:d.cheatSpeed,cheatGrip:d.cheatGrip,src:"official"===d.src?"official":"mine"});
+return frames}
+// Clipboard first, then a hidden textarea for browsers that refuse the async API.
+async function copyToClipboard(text){
+try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return!0}}catch(e){}
+try{const ta=document.createElement("textarea");ta.value=text;ta.style.cssText="position:fixed;left:-9999px;top:0";document.body.appendChild(ta),ta.select();const ok=document.execCommand("copy");return ta.remove(),!!ok}catch(e){return!1}}
 function buildMoveTab(pane){
 const head=el("div","pt-row"),count=el("span","pt-count",""),undo=el("button","pt-mini","Undo");undo.type="button";
 head.appendChild(count),head.appendChild(undo),pane.appendChild(head);
@@ -1497,11 +1517,27 @@ pane.appendChild(nudge);
 const drops=el("div","pt-row");
 for(const k of MOVE_KEYS)drops.appendChild(act(tr("Drop ")+k,"Remove every "+k+" toggle",(()=>{if(moveRun)moveRun.events=moveRun.events.filter((e=>e.k!==k))})));
 pane.appendChild(drops);
+// Where this submit goes: the board the run came from by default, changeable here.
+const srvRow=el("div","pt-row"),srvSel=document.createElement("select");
+srvSel.className="pt-num";
+for(const v of ["mine","official"]){const o=document.createElement("option");o.value=v,o.textContent=tr("mine"===v?"Own server":"Official"),srvSel.appendChild(o)}
+srvSel.value=submitSrc;
+srvSel.addEventListener("change",(()=>{submitSrc=srvSel.value,say(tr("Submits to ")+tr("mine"===submitSrc?"Own server":"Official"),!0)}));
+srvRow.appendChild(el("span","pt-label",tr("Submit to"))),srvRow.appendChild(srvSel),pane.appendChild(srvRow);
 const sub=el("button","pt-wide","Submit to leaderboard");sub.type="button";pane.appendChild(sub);
+// The run as text: copy it out, paste it back in on this or another machine.
+const ioRow=el("div","pt-row"),copyBtn=el("button","pt-mini",tr("Copy to clipboard")),impBtn=el("button","pt-mini",tr("Import"));
+copyBtn.type="button",impBtn.type="button";
+ioRow.appendChild(copyBtn),ioRow.appendChild(impBtn),pane.appendChild(ioRow);
+const runText=document.createElement("textarea");
+runText.rows=3,runText.spellcheck=!1,runText.placeholder=tr("Paste a copied run here");
+runText.style.cssText="width:100%;box-sizing:border-box;margin:2px 0 4px;padding:6px 8px;border:1px solid rgba(255,255,255,.25);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:12px;resize:vertical";
+pane.appendChild(runText);
 pane.appendChild(status);
 pane.appendChild(el("div","pt-hint","A copied replay is a list of key toggles: each row flips a key at that frame and holds it until the next row for the same key. Delete a row to drop that toggle, or drop a whole key. Time is what the leaderboard stores; the game simulates the run from these inputs, so a replay whose inputs no longer fit the time will not line up when it is watched."));
 const list=el("div","pt-list");pane.appendChild(list);
 function paint(){
+if(srvSel.value!==submitSrc)srvSel.value=submitSrc;
 if(!moveRun){count.textContent="",timeIn.value="",list.textContent="",list.appendChild(el("div","pt-empty","No run loaded \u2014 press Copy in the Copy run tab."));return}
 count.textContent=fmtTime(moveRun.frames)+" \u00b7 "+moveRun.events.length+" "+tr("moves")+" \u00b7 "+trackLabel(moveRun.trackId)+" \u00b7 "+(moveRun.source||"");
 if(document.activeElement!==timeIn)timeIn.value=String(moveRun.frames);
@@ -1554,11 +1590,21 @@ body.set("trackId",moveRun.trackId);
 body.set("frames",String(Math.max(1,Math.floor(moveRun.frames))));
 body.set("recording",encodeMoves(moveRun.events));
 // speed/grip are the self-hosted server's own fields; the official API does not take them.
-if("official"!==moveRun.src){body.set("speed",String(Math.max(1,+(moveRun.cheatSpeed)||1)));
+if("official"!==submitSrc){body.set("speed",String(Math.max(1,+(moveRun.cheatSpeed)||1)));
 body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));}
-const res=await fetch(("official"===moveRun.src?OFFICIAL_BASE:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
+const res=await fetch(("official"===submitSrc?OFFICIAL_BASE:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
 if(!res.ok)throw new Error("http "+res.status);
 say(tr("Submitted ")+fmtTime(moveRun.frames)+" \u2014 "+tr("Reopen the leaderboard to see it."),!0)}catch(err){say(tr("Submit failed: ")+((err&&err.message)||err),!0)}finally{sub.disabled=!1}}));
+copyBtn.addEventListener("click",(async e=>{e.preventDefault();
+if(!moveRun)return say(tr("No run loaded \u2014 press Copy in the Copy run tab."),!0);
+const text=runToText();
+runText.value=text;
+const ok=await copyToClipboard(text);
+say(ok?tr("Copied to clipboard."):tr("Could not copy \u2014 the text is in the field, select and copy it."),ok);
+if(!ok)runText.focus(),runText.select()}));
+impBtn.addEventListener("click",(e=>{e.preventDefault();
+try{const f=loadRunText(runText.value);say(tr("Imported a run of ")+fmtTime(f),!0),runText.value="",srvSel.value=submitSrc,paint();try{tabHooks.Optimize&&tabHooks.Optimize()}catch(err){}}
+catch(err){say((err&&err.message)||String(err),!0)}}));
 tabHooks["Move editor"]=()=>{paint()};
 paint()}
 
