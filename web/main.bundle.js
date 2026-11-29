@@ -902,7 +902,7 @@ function aiNet(){
 const rnd=()=>(Math.random()*2-1)*.3;
 const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
 mw1:new Float32Array(AI_IN*AI_HID),mb1:new Float32Array(AI_HID),mw2:new Float32Array(AI_HID),mb2:0,
-lr:.04,samples:0,loss:0,buf:[]};
+lr:.012,samples:0,loss:0,buf:[]};
 for(let i=0;i<n.w1.length;i++)n.w1[i]=rnd();
 for(let i=0;i<n.b1.length;i++)n.b1[i]=rnd();
 for(let i=0;i<n.w2.length;i++)n.w2[i]=rnd();
@@ -920,15 +920,18 @@ return y}
 function aiSgd(net,x,y,hid){
 const err=aiFwd(net,x,hid)-y,lr=net.lr,g2=2*err;
 net.loss=net.loss?net.loss*.98+err*err*.02:err*err;
-net.mb2=.9*net.mb2-lr*g2,net.b2+=net.mb2;
+// A clipped gain is a rare, large target and momentum will happily run away on it, so every
+// weight is kept in a range where the tanh layer still separates candidates.
+const lim=(w)=>w>6?6:w<-6?-6:w;
+net.mb2=.9*net.mb2-lr*g2,net.b2=lim(net.b2+net.mb2);
 for(let h=0;h<AI_HID;h++){
 const w2=net.w2[h],g=g2*hid[h];
-net.mw2[h]=.9*net.mw2[h]-lr*g,net.w2[h]+=net.mw2[h];
+net.mw2[h]=.9*net.mw2[h]-lr*g,net.w2[h]=lim(net.w2[h]+net.mw2[h]);
 const gh=g2*w2*(1-hid[h]*hid[h]);
-net.mb1[h]=.9*net.mb1[h]-lr*gh,net.b1[h]+=net.mb1[h];
+net.mb1[h]=.9*net.mb1[h]-lr*gh,net.b1[h]=lim(net.b1[h]+net.mb1[h]);
 for(let i=0;i<AI_IN;i++){
 const at=i*AI_HID+h,gi=gh*x[i];
-net.mw1[at]=.9*net.mw1[at]-lr*gi,net.w1[at]+=net.mw1[at]}}}
+net.mw1[at]=.9*net.mw1[at]-lr*gi,net.w1[at]=lim(net.w1[at]+net.mw1[at])}}}
 function aiLearn(net,x,y,hid){
 const buf=net.buf;
 buf.push({x:x,y:y}),buf.length>512&&buf.shift(),net.samples++;
@@ -965,7 +968,7 @@ const out=[],seen=Object.create(null),within=[];
 for(let i=0;i<ev.length;i++)ev[i].f<=stage.frame&&within.push(i);
 const push=(p)=>{
 const sig=p.edits.map((e=>e.i+":"+(null==e.f?"-":e.f)+":"+(null==e.on?"-":(e.on?1:0)))).join(",");
-seen[sig]||(seen[sig]=1,out.push(p))};
+seen[sig]||(seen[sig]=1,p.sig=sig,out.push(p))};
 for(const i of within){
 const e=ev[i];
 for(const d of [-1,1]){
@@ -988,7 +991,7 @@ if(Math.random()>.5)continue;
 const e=ev[i];
 push({kind:2,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[{i:i,on:!e.on}],meanF:e.f,span:0,dense:0})}
 return out}
-let optMode="both";
+let optMode="ai";
 try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||(optMode=v)}catch(e){}
 let optTrackId="",optSearch=null;
 // The worker stops at the frame passed as the target, so a try is only run until it is slower
@@ -1044,7 +1047,7 @@ r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
 const mode=optMode;
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,ai:{net:aiNet(),samples:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
@@ -1097,7 +1100,7 @@ const simFor=(function(t){const copy=ev.slice();copy[i]={f:t.frame,k:e.k,on:!!e.
 let results;
 if(pair[1]!==pair[0])results=await Promise.all(tries.map(simFor));
 else{results=[];for(const t of tries)results.push(await simFor(t))}
-recordSims(token,results.length);
+recordSims(token,results.length),token.algoSims+=results.length;
 let kept=-1;
 for(let j=0;j<results.length;j++)if(results[j]&&results[j]<stage.frame){kept=j;break}
 if(kept>=0){
@@ -1111,7 +1114,11 @@ stage.frame=results[kept],token.stageFrame=stage.frame;
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
 onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame});
 gain=!0;
-}else onStep&&onStep(token,null)}
+}else onStep&&onStep(token,null);
+// When the AI pass follows, the algorithm hands over after a fair share of the simulations
+// instead of grinding through every step and round first: the AI pass covers the rest.
+if(token.aiOn&&token.algoSims>=200)return;
+}
 if(!gain)break}}
 }finally{token.busy=!1}};
 // The AI pass. Same rule as above - a candidate is kept only when its simulation is really
@@ -1122,41 +1129,60 @@ token.busy=!0;
 try{
 const net=token.ai.net,hid=new Float32Array(AI_HID);
 const ranked=(props)=>{
-const scored=props.map((p=>({p:p,s:aiFwd(net,aiFeat(p,stage,token),hid)+(Math.random()-.5)*.15})));
-// Now and then a move is tried blind, so a kind of move the network has never seen pay off
+const score=(p)=>Math.max(-2,Math.min(4,aiFwd(net,aiFeat(p,stage,token),hid)))+(Math.random()-.5)*.15;
+const singles=[],others=[];
+for(const p of props)(0===p.kind?singles:others).push(p);
+// Now and then a group is tried blind, so a kind of move the network has never seen pay off
 // cannot be starved out of the pool.
-if(Math.random()<.25){for(let i=scored.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)),t=scored[i];scored[i]=scored[j],scored[j]=t}}
-else scored.sort(((a,b)=>b.s-a.s));
-return scored.map((x=>x.p))};
+if(Math.random()<.3){
+for(const list of [singles,others])for(let i=list.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)),t=list[i];list[i]=list[j],list[j]=t}}
+else singles.sort(((a,b)=>score(b)-score(a))),others.sort(((a,b)=>score(b)-score(a)));
+// The single moves are what the algorithm would try, so they keep the larger share of the
+// budget - the groups are the extra. Early on, when the network has almost no data, they get
+// nearly all of it.
+const out=[],every=net.samples<40?6:3;
+for(let i=0,j=0;i<singles.length||j<others.length;){
+for(let k=0;k<every&&i<singles.length;k++)out.push(singles[i++]);
+if(j<others.length)out.push(others[j++])}
+return out};
 for(const step of AI_STEPS){
-let quiet=!1;
-for(let round=0;round<6&&!quiet;round++){
+let used=0;
+// Candidates already simulated at this step. Without this the network ranks the same top few
+// every round, which is what made the first version miss moves the algorithm finds: each round
+// re-tried the same candidates and the rest of the pool was never reached.
+const tried=Object.create(null);
+const budget=step<=1?150:step<=5?70:step<=25?45:25;
+// Every round draws fresh candidates, so a round without a gain is not the end of the step: the
+// step ends when its budget is spent or nothing is left to try.
+for(let round=0;round<12;round++){
 if(token.stop||token.skip)return;
-const cap=step<=5?18:step<=25?14:10;
-let props=ranked(aiProps(ev,step,stage));
+const cap=Math.min(step<=5?18:step<=25?14:10,budget-used);
+if(cap<=0)break;
+let props=ranked(aiProps(ev,step,stage).filter((p=>!tried[p.sig])));
+if(!props.length)break;
 if(props.length>cap)props=props.slice(0,cap);
-let gain=!1;
 for(let pi=0;pi<props.length;pi++){
 if(token.stop||token.skip)return;
 const p=props[pi],undo=[];
 for(const ed of p.edits){const e=ev[ed.i];undo.push({e:e,f:e.f,on:!!e.on}),null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
 token.pass={step:step,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
-token.tried++;
+token.tried++,tried[p.sig]=1,used++;
 const f=await runTry(trackId,ev,stage.frame,pair[0],stage);
 recordSims(token,1);
 token.ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f,step),hid);
 if(f&&f<stage.frame){
 const prev=stage.frame;
 stage.frame=f,token.stageFrame=f;
+// The trajectory just changed, so what failed before is no longer a fact about this run.
+for(const k in tried)delete tried[k];
 token.log.push({frames:f,key:p.key,delta:p.dir*step,from:prev,cp:stage.index||0,ai:p.kind});
 // The finish stage scores the run's own time, so the editor can follow it move by move.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
 onStep&&onStep(token,{key:p.key,delta:p.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
-gain=!0;
 break}
 for(const u of undo)u.e.f=u.f,u.e.on=u.on;
 onStep&&onStep(token,null)}
-if(!gain)quiet=!0}}
+}}
 }finally{token.busy=!1}};
 // TAS runs the search in stages: one per checkpoint in turn, then the finish. A stage is scored
 // by the frame its own checkpoint is crossed on, so a move that helps reach it is kept even
@@ -1359,7 +1385,8 @@ const token=await optimizeRun(id,goal,(function(tk,step){
 const now=Date.now();
 if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
-top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+step.key+" "+(step.delta>0?"+":"")+step.delta+" ms"));
+const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":"";
+top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tag+step.key+(step.ai===2?"":" "+(step.delta>0?"+":"")+step.delta+" ms")));
 top.appendChild(el("span","pt-rtime",fmtTime((step.frame||tk.best)+(step.cp?0:TIME_MARGIN))));
 row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight,paintBest()}
 else if(!step&&now-lastSay<250)return;
@@ -1768,6 +1795,11 @@ requestAnimationFrame(loop);
 }
 "loading"===document.readyState?document.addEventListener("DOMContentLoaded",buildUI):buildUI();
 })();
+
+
+
+
+
 
 
 
