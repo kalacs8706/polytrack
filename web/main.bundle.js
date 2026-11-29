@@ -888,6 +888,108 @@ Object.assign(DE,{"tested":"getestet","ETA":"Rest","ETA (this pass)":"Rest (dies
 // so a goal far away is still reachable. 12 rounds per size stops a pair of toggles from
 // trading the same frames back and forth for ever.
 const OPT_STEPS=[1,2,5,10,25,50,100];
+/* ---------- AI pass: a small neural network trained on the search's own results ---------- */
+Object.assign(DE,{"Type copy to show the copy tools":"Tippe copy ein, um die Kopier-Werkzeuge zu zeigen","Copy tools unlocked.":"Kopier-Werkzeuge freigeschaltet.","Search":"Suche","Algorithm":"Algorithmus","AI":"KI","AI + Algorithm":"KI + Algorithmus",
+"The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes grouped moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, or one toggle reversed. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.":"Der KI-Durchlauf beh\u00e4lt die Regeln des Algorithmus \u2014 jeder Kandidat wird mit der echten Physik simuliert, und nur eine schnellere Fahrt wird behalten \u2014 aber ein kleines neuronales Netz, das online aus jeder Simulation dieser Suche lernt, w\u00e4hlt die Z\u00fcge aus und schl\u00e4gt zus\u00e4tzlich Gruppenz\u00fcge vor, die die Suche nach einem Schalter nicht machen kann: alle Schalter einer Taste gemeinsam verschoben oder ein einzelner Schalter umgedreht. Algorithmus nutzt nur die urspr\u00fcngliche Suche; KI + Algorithmus l\u00e4sst zuerst die urspr\u00fcnglichen Durchl\u00e4ufe laufen, dann die KI-Durchl\u00e4ufe."});
+// The AI pass runs under the algorithm's rule - every candidate is simulated on the real physics
+// and only a run that is really faster is kept - but a small neural network chooses the
+// candidates. It is trained online with plain SGD on the outcome of every simulation in this
+// search, so it learns this track and this run while the search goes. It also proposes moves the
+// one-toggle-at-a-time search never makes: a whole group of one key's toggles moved together, or
+// a single toggle reversed.
+const AI_IN=16,AI_HID=12,AI_STEPS=[1,5,25,100];
+function aiNet(){
+const rnd=()=>(Math.random()*2-1)*.3;
+const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
+mw1:new Float32Array(AI_IN*AI_HID),mb1:new Float32Array(AI_HID),mw2:new Float32Array(AI_HID),mb2:0,
+lr:.04,samples:0,loss:0,buf:[]};
+for(let i=0;i<n.w1.length;i++)n.w1[i]=rnd();
+for(let i=0;i<n.b1.length;i++)n.b1[i]=rnd();
+for(let i=0;i<n.w2.length;i++)n.w2[i]=rnd();
+return n}
+function aiFwd(net,x,hid){
+let y=net.b2;
+for(let h=0;h<AI_HID;h++){
+let s=net.b1[h];
+for(let i=0;i<AI_IN;i++)s+=net.w1[i*AI_HID+h]*x[i];
+const t=Math.tanh(s);
+hid[h]=t,y+=net.w2[h]*t}
+return y}
+// One SGD step with momentum. The network has 205 weights, so this costs a few thousand
+// multiplies - nothing next to a simulation.
+function aiSgd(net,x,y,hid){
+const err=aiFwd(net,x,hid)-y,lr=net.lr,g2=2*err;
+net.loss=net.loss?net.loss*.98+err*err*.02:err*err;
+net.mb2=.9*net.mb2-lr*g2,net.b2+=net.mb2;
+for(let h=0;h<AI_HID;h++){
+const w2=net.w2[h],g=g2*hid[h];
+net.mw2[h]=.9*net.mw2[h]-lr*g,net.w2[h]+=net.mw2[h];
+const gh=g2*w2*(1-hid[h]*hid[h]);
+net.mb1[h]=.9*net.mb1[h]-lr*gh,net.b1[h]+=net.mb1[h];
+for(let i=0;i<AI_IN;i++){
+const at=i*AI_HID+h,gi=gh*x[i];
+net.mw1[at]=.9*net.mw1[at]-lr*gi,net.w1[at]+=net.mw1[at]}}}
+function aiLearn(net,x,y,hid){
+const buf=net.buf;
+buf.push({x:x,y:y}),buf.length>512&&buf.shift(),net.samples++;
+aiSgd(net,x,y,hid);
+for(let i=0;i<3&&buf.length>1;i++){const s=buf[Math.floor(Math.random()*buf.length)];aiSgd(net,s.x,s.y,hid)}}
+// What a candidate move looks like to the network: which key it touches, how many toggles move,
+// where in the run it sits, how much room the stage still has and what the search has found so
+// far. Every feature is roughly -1..1, so one learning rate works for all of them.
+function aiFeat(p,stage,token){
+const x=new Float32Array(AI_IN),k=MOVE_KEYS.indexOf(p.key);
+k>=0&&(x[k]=1);
+x[5]=Math.min(1,Math.log(1+p.n)/3);
+x[6]=p.dir;
+x[7]=Math.min(1,p.step/100);
+x[8]=Math.min(1,p.meanF/Math.max(1,stage.frame));
+x[9]=Math.min(1,p.span/Math.max(1,stage.frame)*4);
+x[10]=p.on?1:-1;
+x[11]=Math.min(1,p.dense/8);
+x[12]=Math.min(1,(stage.index||0)/4);
+x[13]=Math.max(-1,Math.min(1,(stage.frame-token.best)/Math.max(1,stage.frame)));
+x[14]=Math.min(1,token.log.length/10);
+x[15]=1;
+return x}
+// The outcome in frames, normalised so the size of a step does not decide its target: a 1 ms move
+// that saves 4 frames and a 100 ms move that saves 40 score the same. A move that is slower,
+// crashes or misses the stage scores below zero, so the network learns what to avoid too.
+function aiTarget(stage,f,step){
+if(!f||f>=stage.frame)return-1;
+return Math.min(4,(stage.frame-f)/Math.max(60,step*8))}
+// Candidate moves for one round. Single toggles are what the algorithm tries; the groups and the
+// reversals are the moves it cannot reach, which is where the AI pass can find something new.
+function aiProps(ev,step,stage){
+const out=[],seen=Object.create(null),within=[];
+for(let i=0;i<ev.length;i++)ev[i].f<=stage.frame&&within.push(i);
+const push=(p)=>{
+const sig=p.edits.map((e=>e.i+":"+(null==e.f?"-":e.f)+":"+(null==e.on?"-":(e.on?1:0)))).join(",");
+seen[sig]||(seen[sig]=1,out.push(p))};
+for(const i of within){
+const e=ev[i];
+for(const d of [-1,1]){
+const f=e.f+d*step;
+f>=0&&f<=stage.frame&&push({kind:0,key:e.k,dir:d,step:step,n:1,on:!!e.on,edits:[{i:i,f:f}],meanF:f,span:0,dense:0})}}
+const byKey=Object.create(null);
+for(const i of within){const e=ev[i];(byKey[e.k]=byKey[e.k]||[]).push(i)}
+for(const k in byKey){
+const list=byKey[k];
+for(const win of [2,3,6])
+for(let a=0;a+win<=list.length;a+=win){
+const ids=list.slice(a,a+win),first=ev[ids[0]].f,last=ev[ids[ids.length-1]].f;
+for(const d of [-1,1]){
+const edits=[];
+let ok=!0;
+for(const i of ids){const f=ev[i].f+d*step;if(f<0||f>stage.frame){ok=!1;break}edits.push({i:i,f:f})}
+ok&&push({kind:1,key:k,dir:d,step:step,n:ids.length,on:!!ev[ids[0]].on,edits:edits,meanF:(first+last)/2,span:last-first,dense:ids.length})}}}
+for(const i of within){
+if(Math.random()>.5)continue;
+const e=ev[i];
+push({kind:2,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[{i:i,on:!e.on}],meanF:e.f,span:0,dense:0})}
+return out}
+let optMode="both";
+try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||(optMode=v)}catch(e){}
 let optTrackId="",optSearch=null;
 // The worker stops at the frame passed as the target, so a try is only run until it is slower
 // than the best so far: a move that makes the run slower (or crashes it) costs no more than
@@ -941,7 +1043,8 @@ if(dt>=2e3){const inst=r.n*6e4/dt;r.rate=r.rate?r.rate*.6+inst*.4:inst,r.n=0,r.l
 r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0}};
+const mode=optMode;
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,ai:{net:aiNet(),samples:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
@@ -1011,6 +1114,50 @@ gain=!0;
 }else onStep&&onStep(token,null)}
 if(!gain)break}}
 }finally{token.busy=!1}};
+// The AI pass. Same rule as above - a candidate is kept only when its simulation is really
+// faster - but the network ranks the candidates and the pool includes grouped moves and
+// reversals. A round ends at its first kept move, because that changes every later candidate.
+const runAiStage=async function(stage){
+token.busy=!0;
+try{
+const net=token.ai.net,hid=new Float32Array(AI_HID);
+const ranked=(props)=>{
+const scored=props.map((p=>({p:p,s:aiFwd(net,aiFeat(p,stage,token),hid)+(Math.random()-.5)*.15})));
+// Now and then a move is tried blind, so a kind of move the network has never seen pay off
+// cannot be starved out of the pool.
+if(Math.random()<.25){for(let i=scored.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)),t=scored[i];scored[i]=scored[j],scored[j]=t}}
+else scored.sort(((a,b)=>b.s-a.s));
+return scored.map((x=>x.p))};
+for(const step of AI_STEPS){
+let quiet=!1;
+for(let round=0;round<6&&!quiet;round++){
+if(token.stop||token.skip)return;
+const cap=step<=5?18:step<=25?14:10;
+let props=ranked(aiProps(ev,step,stage));
+if(props.length>cap)props=props.slice(0,cap);
+let gain=!1;
+for(let pi=0;pi<props.length;pi++){
+if(token.stop||token.skip)return;
+const p=props[pi],undo=[];
+for(const ed of p.edits){const e=ev[ed.i];undo.push({e:e,f:e.f,on:!!e.on}),null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
+token.pass={step:step,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
+token.tried++;
+const f=await runTry(trackId,ev,stage.frame,pair[0],stage);
+recordSims(token,1);
+token.ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f,step),hid);
+if(f&&f<stage.frame){
+const prev=stage.frame;
+stage.frame=f,token.stageFrame=f;
+token.log.push({frames:f,key:p.key,delta:p.dir*step,from:prev,cp:stage.index||0,ai:p.kind});
+// The finish stage scores the run's own time, so the editor can follow it move by move.
+if(!stage.index)token.best=stage.frame,token.open=!1,apply();
+onStep&&onStep(token,{key:p.key,delta:p.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
+gain=!0;
+break}
+for(const u of undo)u.e.f=u.f,u.e.on=u.on;
+onStep&&onStep(token,null)}
+if(!gain)quiet=!0}}
+}finally{token.busy=!1}};
 // TAS runs the search in stages: one per checkpoint in turn, then the finish. A stage is scored
 // by the frame its own checkpoint is crossed on, so a move that helps reach it is kept even
 // when the rest of the run comes out slower; the next stage then starts from that result.
@@ -1023,7 +1170,8 @@ const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.
 // its first frame instead of a repaint later.
 token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0},token.busy=!0;
 onStep&&onStep(token,{stageStart:!0,cp:stage.index});
-await runStage(stage);
+if("ai"!==mode)await runStage(stage);
+if(!token.stop&&!token.skip&&"algo"!==mode)await runAiStage(stage);
 if(token.stop)break;
 // Next checkpoint was pressed: the rest of this stage is dropped, the search goes on.
 if(token.skip)token.skip=!1;
@@ -1116,6 +1264,14 @@ tasIn.type="checkbox",tasIn.id="pt-opt-tas",tasIn.style.marginRight="8px",tasIn.
 const tasLbl=el("label","pt-label",tr("TAS \u2014 checkpoint by checkpoint"));
 tasLbl.htmlFor="pt-opt-tas",tasLbl.style.cursor="pointer";
 tasRow.appendChild(tasIn),tasRow.appendChild(tasLbl),pane.appendChild(tasRow);
+// How the search picks its candidates: the original algorithm, the trained network, or the
+// algorithm first and the network afterwards. The choice is remembered.
+const modeRow=el("div","pt-row"),modeSel=document.createElement("select");
+modeSel.className="pt-num";
+for(const v of ["algo","ai","both"]){const o=document.createElement("option");o.value=v,o.textContent=tr("algo"===v?"Algorithm":"ai"===v?"AI":"AI + Algorithm"),modeSel.appendChild(o)}
+modeSel.value=optMode;
+modeSel.addEventListener("change",(()=>{optMode=modeSel.value;try{localStorage.setItem("ptOptMode",optMode)}catch(e){}}));
+modeRow.appendChild(el("span","pt-label",tr("Search"))),modeRow.appendChild(modeSel),pane.appendChild(modeRow);
 // Checkpoint splits, so a stage's result can be read while it runs, and the live position in it.
 const splitsEl=el("div","pt-list","");
 splitsEl.style.maxHeight="120px";
@@ -1179,6 +1335,7 @@ if(progEl.textContent!==line)progEl.textContent=line;
 // run is being re-measured.
 nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
 pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.")));
+pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes grouped moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, or one toggle reversed. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
 const paintBest=()=>{
 if(!moveRun){bestEl.textContent=tr("No run loaded \u2014 press Copy in the Copy run tab.");return}
@@ -1209,7 +1366,7 @@ else if(!step&&now-lastSay<250)return;
 lastSay=now;
 paintTas(tk);
 const secs=Math.max(0,Math.round((now-tk.start)/1e3));
-say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs/min")+" \u00b7 "+tr("best")+" "+fmtTime(tk.best+TIME_MARGIN)+(tk.stages>1?" \u00b7 "+(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish")):"")+(tk.goal?" \u00b7 "+tr("goal")+" "+fmtTime(tk.goal):"")+" \u00b7 "+secs+" s",!0);
+say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs/min")+" \u00b7 "+tr("best")+" "+fmtTime(tk.best+TIME_MARGIN)+(tk.aiOn&&tk.ai?" \u00b7 AI "+tk.ai.samples:"")+(tk.stages>1?" \u00b7 "+(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish")):"")+(tk.goal?" \u00b7 "+tr("goal")+" "+fmtTime(tk.goal):"")+" \u00b7 "+secs+" s",!0);
 }),!!tasIn.checked);
 paintTas(token);
 const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
@@ -1228,7 +1385,7 @@ const o=document.createElement("option");o.value=id,o.textContent=trackLabel(id)
 if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.trackId;
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
-window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
+window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
 function buildMoveTab(pane){
 const head=el("div","pt-row"),count=el("span","pt-count",""),undo=el("button","pt-mini","Undo");undo.type="button";
 head.appendChild(count),head.appendChild(undo),pane.appendChild(head);
@@ -1325,12 +1482,25 @@ function saveAdmin(){try{localStorage.setItem(ADMINKEY,adminToken)}catch(e){}}
 let adminReset=null;
 function clearAdminSession(){adminToken="";saveAdmin();try{adminReset&&adminReset()}catch(e){}}
 function adminFail(err,say){if(!err||401!==err.status)return!1;clearAdminSession();say(tr("Session expired \u2014 sign in again in the Admin tab."),!0);return!0}
+// Set inside buildUI, where the secret tabs live. The Admin tab uses it to unlock them from a
+// field, so the copy tools are reachable without remembering the key sequence.
+let unlockTabsHook=null;
 function buildAdminTab(pane){
 if(!APIBASE){pane.appendChild(el("div","pt-hint","The admin tools need the self-hosted server (web build only)."));return}
 const status=el("div","pt-status",""),countEl=el("div","pt-count",""),listEl=el("div","pt-list","");
 const pw=document.createElement("input");pw.type="password";pw.autocomplete="current-password";pw.placeholder=tr("Admin password");
 pw.style.cssText="width:100%;box-sizing:border-box;margin:2px 0 4px;padding:6px 8px;border:1px solid rgba(255,255,255,.25);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:13px";
 pane.appendChild(pw);
+// Typing "copy" in this field shows the copy tools, for when the panel sits on the Admin tab and
+// the key sequence is easy to miss. The old way - type copy and press Enter anywhere in the
+// panel - is untouched.
+const unlockIn=document.createElement("input");unlockIn.type="text";unlockIn.autocomplete="off";unlockIn.placeholder=tr("Type copy to show the copy tools");
+unlockIn.style.cssText="width:100%;box-sizing:border-box;margin:2px 0 4px;padding:6px 8px;border:1px solid rgba(255,255,255,.25);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:13px";
+unlockIn.addEventListener("input",(()=>{
+if(!/copy$/i.test(unlockIn.value.trim()))return;
+unlockIn.value="";
+unlockTabsHook&&unlockTabsHook()?say(tr("Copy tools unlocked."),!0):say("",!1)}));
+pane.appendChild(unlockIn);
 const applyBtn=el("button","pt-wide",adminToken?"Refresh":"Apply");applyBtn.type="button";pane.appendChild(applyBtn);
 const allBtn=el("button","pt-wide pt-secondary","Delete all on this track");allBtn.type="button";pane.appendChild(allBtn);
 const outBtn=el("button","pt-wide pt-secondary","Sign out");outBtn.type="button";pane.appendChild(outBtn);
@@ -1582,6 +1752,7 @@ for(let j=i+1;j<tabs.length;j++)if(tabs[j].btn.parentNode){next=tabs[j].btn;brea
 tabBar.insertBefore(t.btn,next)}
 any&&showTab("Copy run");
 return any}
+unlockTabsHook=unlockSecretTabs;
 window.addEventListener("keydown",(function(e){
 if(!open||!panel||typing())return;
 if("Enter"===e.key||"Enter"===e.code){const hit=/copy$/.test(gateBuf);gateBuf="",hit&&(e.preventDefault(),e.stopPropagation(),unlockSecretTabs());return}
@@ -1597,6 +1768,8 @@ requestAnimationFrame(loop);
 }
 "loading"===document.readyState?document.addEventListener("DOMContentLoaded",buildUI):buildUI();
 })();
+
+
 
 
 
