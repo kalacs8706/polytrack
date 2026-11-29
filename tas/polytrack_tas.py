@@ -65,9 +65,38 @@ ALGO_HANDOVER_SIMS = 200
 
 PACK_SNIPPET = r"""(()=>{
   const P = Worker.prototype;
-  if (P.__ptPackHook) return console.log("PolyMod: already hooked");
-  P.__ptPackHook = 1;
   window.__ptPack = window.__ptPack || { init: null, tracks: [] };
+  const noInit = () => console.warn("PolyMod: no Init captured yet - reload the tab, paste this snippet " +
+    "right away, then start a race so the game creates its simulation");
+  window.__ptPackSave = () => {
+    if (!window.__ptPack.init) return noInit(), "";
+    const text = JSON.stringify(window.__ptPack);
+    const mb = text.length / 1048576;
+    if (mb > 2) {
+      console.warn("PolyMod: this pack is " + mb.toFixed(1) + " MB - too big to paste comfortably; " +
+        "run __ptPackDownload() instead and move the downloaded file to tas/pack.json");
+    }
+    console.log("PolyMod: pack is " + text.length + " bytes; it is on the clipboard now");
+    try { copy(text); } catch (e) {}
+    return text;
+  };
+  window.__ptPackDownload = (name) => {
+    if (!window.__ptPack.init) return noInit(), "";
+    const text = JSON.stringify(window.__ptPack);
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name || "pack.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    console.log("PolyMod: " + (text.length / 1048576).toFixed(1) + " MB written to " + a.download +
+      " - move it to tas/pack.json in the repo");
+    return text.length;
+  };
+  if (P.__ptPackHook) return console.log("PolyMod: hook already installed - the save/download helpers were refreshed");
+  P.__ptPackHook = 1;
   const post = P.postMessage;
   P.postMessage = function (m, t) {
     try {
@@ -88,41 +117,6 @@ PACK_SNIPPET = r"""(()=>{
       }
     } catch (e) {}
     return post.call(this, m, t);
-  };
-  window.__ptPackSave = () => {
-    if (!window.__ptPack.init) {
-      console.warn("PolyMod: no Init captured yet - reload the tab, paste this snippet right away, " +
-        "then start a race so the game creates its simulation");
-      return "";
-    }
-    const text = JSON.stringify(window.__ptPack);
-    const mb = text.length / 1048576;
-    if (mb > 2) {
-      console.warn("PolyMod: this pack is " + mb.toFixed(1) + " MB - too big to paste comfortably; " +
-        "run __ptPackDownload() instead and save the downloaded file as tas/pack.json");
-    }
-    console.log("PolyMod: pack is " + text.length + " bytes; it is on the clipboard now");
-    try { copy(text); } catch (e) {}
-    return text;
-  };
-  window.__ptPackDownload = (name) => {
-    if (!window.__ptPack.init) {
-      console.warn("PolyMod: no Init captured yet - reload the tab, paste this snippet right away, " +
-        "then start a race so the game creates its simulation");
-      return "";
-    }
-    const text = JSON.stringify(window.__ptPack);
-    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name || "pack.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    console.log("PolyMod: " + (text.length / 1048576).toFixed(1) + " MB written to " + a.download +
-      " - move it to tas/pack.json in the repo");
-    return text.length;
   };
   console.log("PolyMod: hook installed - start a race, then press Optimize once on your track");
 })()"""
