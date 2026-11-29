@@ -1253,6 +1253,8 @@ let next=1,guard=0;
 while(!token.stop&&guard++<64){
 const target=(tas&&token.cp.length>=next)?token.cp[next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
+// The run this stage starts from, so a stage whose moves break the rest of the run can be undone.
+const before={frames:token.best,events:snap(),cp:token.cp.slice(),open:!!token.open};
 // Busy is set before the stage is announced, so the panel draws the stage as skippable from
 // its first frame instead of a repaint later.
 token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0},token.busy=!0;
@@ -1270,7 +1272,15 @@ const cap=Math.max(30000,Math.round(Math.max(token.best,stage.frame)*4));
 const m=await measureEvents(trackId,ev,cap,workers[0]);
 recordSims(token,1);
 if(m&&m.fin){token.best=m.frames,token.cp=m.cp,token.open=!1,apply()}
-else if(m){token.cp=m.cp.length?m.cp:token.cp,token.open=!0}
+else if(m){
+// A stage is scored by its own checkpoint, so it may keep moves that stop the run reaching the
+// later ones. Going on from that run would leave the finish unreachable: the checkpoint list
+// would shrink to the ones still reached, and the last stage would grind every candidate to the
+// catch-all cap without ever keeping one. Put the run the stage started from back instead, so
+// the next checkpoint is tuned from a run that still finishes.
+ev.length=0;
+for(const e of before.events)ev.push(e);
+token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open,apply();}
 onStep&&onStep(token,null);
 if(token.goal&&token.best+TIME_MARGIN<=token.goal&&!token.open){token.met=!0;break}
 // The finish stage is the last one; the checkpoint stages run out and hand over to it.
