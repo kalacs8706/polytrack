@@ -417,7 +417,17 @@ def checkpoint_list(reply):
         seen.add(index)
         out.append({"index": index, "frame": frame})
     out.sort(key=lambda c: c["index"])
-    return out
+    # The worker reports the checkpoint index out of the car state, so a run that never reached the
+    # last checkpoint, or a state layout surprise, can leave an entry with a wild index (and a frame
+    # that is the run's own length). Only 1, 2, 3, ... with increasing frames is a real sequence.
+    seq = []
+    for cp in out:
+        if cp["index"] != len(seq) + 1:
+            break
+        if seq and cp["frame"] <= seq[-1]["frame"]:
+            break
+        seq.append(cp)
+    return seq
 
 
 def checkpoint_frame(reply, index):
@@ -635,6 +645,9 @@ class Search:
         self.started = time.time()
         self.speed = None
         self.grip = None
+        self.debug = False
+        self.blocked = set()
+        self.kept = []
 
     # -- one simulation, scored the way its stage is scored ------------------------------------
     def _run_try(self, events, cap, stage):
@@ -658,6 +671,7 @@ class Search:
             "frames": max(1, int(round(reply["frames"])) - 1) if finished else 0,
             "cp": checkpoint_list(reply),
             "fin": finished,
+            "raw": reply.get("checkpoints"),
         }
 
     def _say(self, text):
@@ -705,6 +719,7 @@ class Search:
                             frames.append(0)
                     kept = next((j for j, f in enumerate(frames) if f and f < stage["frame"]), -1)
                     if kept >= 0:
+                        self.kept.append("algo:%d:%s:%d" % (i, e["k"], tries[kept]))
                         was = e["f"]
                         self.events = copies[kept]
                         ev = self.events
@@ -779,7 +794,8 @@ class Search:
             if cap <= 0:
                 break
             band, delta = draw_mag()
-            props = [p for p in ai_props(self.events, delta, stage) if p["sig"] not in tried]
+            props = [p for p in ai_props(self.events, delta, stage)
+                     if p["sig"] not in tried and p["sig"] not in self.blocked]
             if not props:
                 quiet += 1
                 continue
@@ -805,6 +821,7 @@ class Search:
                 frame = self._run_try(self.events, stage["frame"], stage)
                 self.ai.learn(ai_features(p, stage, self), ai_target(stage, frame))
                 if frame and frame < stage["frame"]:
+                    self.kept.append(p["sig"])
                     previous = stage["frame"]
                     stage["frame"] = frame
                     self.stage_frame = frame
@@ -838,6 +855,8 @@ class Search:
             )
         self.best = first["frames"]
         self.cps = first["cp"]
+        if self.debug:
+            print("   [debug] opening run: %r, worker checkpoints %r" % (first, first["raw"]), flush=True)
         self._say("start")
         index = 1
         guard = 0
@@ -850,28 +869,40 @@ class Search:
                 target = self.cps[index - 1]
             stage = ({"index": target["index"], "frame": target["frame"]} if target
                      else {"index": 0, "frame": (max(30000, int(round(self.best * 4))) if self.open else self.best)})
-            before = {"frames": self.best, "events": [dict(e) for e in self.events],
-                      "cp": list(self.cps), "open": self.open}
             self.stage = stage["index"]
             self.stages = len(self.cps) + 1 if self.tas else 0
-            self.stage_frame = stage["frame"] if stage["index"] else 0
-            self._say("stage %s" % (("CP %d/%d" % (self.stage, self.stages - 1)) if self.stage else "finish"))
-            if self.mode != "ai":
-                self._algo_stage(stage)
-            if self.mode != "algo":
-                self._ai_stage(stage)
-            cap = max(30000, int(round(max(self.best, stage["frame"]) * 4)))
-            measured = self._measure(self.events, cap)
-            if measured["fin"]:
-                self.best = measured["frames"]
-                self.cps = measured["cp"]
-                self.open = False
-            else:
+            for attempt in range(3):
+                stage = dict(stage)  # the stage's frame follows every move the search keeps
+                before = {"frames": self.best, "events": [dict(e) for e in self.events],
+                          "cp": list(self.cps), "open": self.open, "log": len(self.log)}
+                self.kept = []
+                self.stage_frame = stage["frame"] if stage["index"] else 0
+                self._say("stage %s" % (("CP %d/%d" % (self.stage, self.stages - 1)) if self.stage else "finish"))
+                if self.mode != "ai":
+                    self._algo_stage(stage)
+                if self.mode != "algo":
+                    self._ai_stage(stage)
+                cap = max(30000, int(round(max(self.best, stage["frame"]) * 4)))
+                measured = self._measure(self.events, cap)
+                if self.debug:
+                    print("   [debug] attempt %d: stage %r kept %d, measured %r"
+                          % (attempt + 1, stage, len(self.kept), measured), flush=True)
+                if measured["fin"]:
+                    self.best = measured["frames"]
+                    self.cps = measured["cp"]
+                    self.open = False
+                    break
                 self.events = [dict(e) for e in before["events"]]
                 self.best = before["frames"]
                 self.cps = before["cp"] or self.cps
                 self.open = before["open"]
-                print("   stage did not finish - keeping the run it started from", flush=True)
+                del self.log[before["log"]:]
+                if not self.kept:
+                    print("   stage did not finish - keeping the run it started from", flush=True)
+                    break
+                self.blocked.update(self.kept)
+                print("   stage did not finish - retrying without the %d move%s that broke it"
+                      % (len(self.kept), "" if len(self.kept) == 1 else "s"), flush=True)
             self._say("CP %d" % self.stage if self.stage else "finish")
             if self.goal and self.best + TIME_MARGIN <= self.goal and not self.open:
                 break
@@ -972,6 +1003,7 @@ def main(argv=None):
     parser.add_argument("--no-clipboard", action="store_true", help="do not write to the clipboard")
     parser.add_argument("--print-snippet", action="store_true", help="print the console snippet that captures the pack")
     parser.add_argument("--node", default="node", help="the node binary that runs the physics host")
+    parser.add_argument("--debug", action="store_true", help="print what each stage measured and kept")
     args = parser.parse_args(argv)
 
     if args.print_snippet:
@@ -1018,6 +1050,7 @@ def main(argv=None):
                         mode=mode, tas=(method == "tas"), goal=goal)
         search.speed = speed
         search.grip = run.get("cheatGrip")
+        search.debug = bool(args.debug)
         frames, tuned = search.run()
     except PhysicsError as exc:
         pool.close()
