@@ -890,14 +890,14 @@ Object.assign(DE,{"tested":"getestet","ETA":"Rest","ETA (this pass)":"Rest (dies
 const OPT_STEPS=[1,2,5,10,25,50,100];
 /* ---------- AI pass: a small neural network trained on the search's own results ---------- */
 Object.assign(DE,{"Type copy to show the copy tools":"Tippe copy ein, um die Kopier-Werkzeuge zu zeigen","Copy tools unlocked.":"Kopier-Werkzeuge freigeschaltet.","Search":"Suche","Algorithm":"Algorithmus","AI":"KI","AI + Algorithm":"KI + Algorithmus",
-"The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes grouped moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, or one toggle reversed. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.":"Der KI-Durchlauf beh\u00e4lt die Regeln des Algorithmus \u2014 jeder Kandidat wird mit der echten Physik simuliert, und nur eine schnellere Fahrt wird behalten \u2014 aber ein kleines neuronales Netz, das online aus jeder Simulation dieser Suche lernt, w\u00e4hlt die Z\u00fcge aus und schl\u00e4gt zus\u00e4tzlich Gruppenz\u00fcge vor, die die Suche nach einem Schalter nicht machen kann: alle Schalter einer Taste gemeinsam verschoben oder ein einzelner Schalter umgedreht. Algorithmus nutzt nur die urspr\u00fcngliche Suche; KI + Algorithmus l\u00e4sst zuerst die urspr\u00fcnglichen Durchl\u00e4ufe laufen, dann die KI-Durchl\u00e4ufe."});
+"The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.":"Der KI-Durchlauf beh\u00e4lt die Regeln des Algorithmus \u2014 jeder Kandidat wird mit der echten Physik simuliert, und nur eine schnellere Fahrt wird behalten \u2014 aber ein kleines neuronales Netz, das online aus jeder Simulation dieser Suche lernt, w\u00e4hlt die Z\u00fcge aus und schl\u00e4gt zus\u00e4tzlich Z\u00fcge vor, die die Suche nach einem Schalter nicht machen kann: alle Schalter einer Taste gemeinsam verschoben, ein einzelner Schalter umgedreht, ein Schalter eingef\u00fcgt oder ein Schalter gel\u00f6scht. Algorithmus nutzt nur die urspr\u00fcngliche Suche; KI + Algorithmus l\u00e4sst zuerst die urspr\u00fcnglichen Durchl\u00e4ufe laufen, dann die KI-Durchl\u00e4ufe."});
 // The AI pass runs under the algorithm's rule - every candidate is simulated on the real physics
 // and only a run that is really faster is kept - but a small neural network chooses the
 // candidates. It is trained online with plain SGD on the outcome of every simulation in this
 // search, so it learns this track and this run while the search goes. It also proposes moves the
 // one-toggle-at-a-time search never makes: a whole group of one key's toggles moved together, or
 // a single toggle reversed.
-const AI_IN=16,AI_HID=12,AI_STEPS=[1,5,25,100];
+const AI_IN=18,AI_HID=12,AI_STEPS=[1,5,25,100];
 function aiNet(){
 const rnd=()=>(Math.random()*2-1)*.3;
 const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
@@ -954,6 +954,9 @@ x[12]=Math.min(1,(stage.index||0)/4);
 x[13]=Math.max(-1,Math.min(1,(stage.frame-token.best)/Math.max(1,stage.frame)));
 x[14]=Math.min(1,token.log.length/10);
 x[15]=1;
+// A toggle that is added or deleted changes the list of moves itself, so it gets its own flags.
+x[16]=3===p.kind?1:0;
+x[17]=4===p.kind?1:0;
 return x}
 // The outcome in frames, normalised so the size of a step does not decide its target: a 1 ms move
 // that saves 4 frames and a 100 ms move that saves 40 score the same. A move that is slower,
@@ -967,8 +970,16 @@ function aiProps(ev,step,stage){
 const out=[],seen=Object.create(null),within=[];
 for(let i=0;i<ev.length;i++)ev[i].f<=stage.frame&&within.push(i);
 const push=(p)=>{
-const sig=p.edits.map((e=>e.i+":"+(null==e.f?"-":e.f)+":"+(null==e.on?"-":(e.on?1:0)))).join(",");
+const sig=p.edits.map((e=>e.i+":"+(null==e.f?"-":e.f)+":"+(null==e.on?"-":(e.on?1:0)))).join(",")+"|"+(p.rm?p.rm.join(","):"")+"|"+(p.add?p.add.k+":"+p.add.f+":"+(p.add.on?1:0):"");
 seen[sig]||(seen[sig]=1,p.sig=sig,out.push(p))};
+// The state a key holds at a frame, from the toggles that come before it.
+const stateAt=(k,f)=>{
+let on=!1,at=-1;
+for(const e of ev)if(e.k===k&&e.f<=f&&e.f>=at)at=e.f,on=!!e.on;
+return on};
+const hasAt=(k,f)=>{
+for(const e of ev)if(e.k===k&&e.f===f)return!0;
+return!1};
 for(const i of within){
 const e=ev[i];
 for(const d of [-1,1]){
@@ -990,6 +1001,22 @@ for(const i of within){
 if(Math.random()>.5)continue;
 const e=ev[i];
 push({kind:2,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[{i:i,on:!e.on}],meanF:e.f,span:0,dense:0})}
+// A toggle inserted at a frame, around every existing toggle of that key and in the middle of
+// its longer gaps. The new toggle takes the opposite state, so it is a tap or a release.
+for(const k of MOVE_KEYS){
+const own=[];
+for(const i of within)ev[i].k===k&&own.push(ev[i]);
+const spots=[];
+for(const e of own)spots.push(e.f-step,e.f+step);
+for(let i=1;i<own.length;i++){const a=own[i-1].f,b=own[i].f;b-a>2*step&&spots.push(Math.round((a+b)/2))}
+for(const f of spots){
+if(f<0||f>stage.frame||hasAt(k,f))continue;
+const on=!stateAt(k,f);
+push({kind:3,key:k,dir:0,step:step,n:1,on:on,edits:[],add:{f:f,k:k,on:on},meanF:f,span:0,dense:0})}}
+// A toggle deleted outright.
+for(const i of within){
+const e=ev[i];
+push({kind:4,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[],rm:[i],meanF:e.f,span:0,dense:0})}
 return out}
 let optMode="ai";
 try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||(optMode=v)}catch(e){}
@@ -1163,8 +1190,11 @@ if(!props.length)break;
 if(props.length>cap)props=props.slice(0,cap);
 for(let pi=0;pi<props.length;pi++){
 if(token.stop||token.skip)return;
-const p=props[pi],undo=[];
-for(const ed of p.edits){const e=ev[ed.i];undo.push({e:e,f:e.f,on:!!e.on}),null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
+// A copy of the input list, so an added or deleted toggle can be undone exactly.
+const p=props[pi],before=ev.map((x=>({f:x.f,k:x.k,on:!!x.on})));
+for(const ed of p.edits){const e=ev[ed.i];null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
+if(p.rm&&p.rm.length)for(const i of p.rm.slice().sort(((a,b)=>b-a)))ev.splice(i,1);
+if(p.add){let at=ev.findIndex((x=>x.f>p.add.f));at<0&&(at=ev.length),ev.splice(at,0,{f:p.add.f,k:p.add.k,on:!!p.add.on})}
 token.pass={step:step,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
 token.tried++,tried[p.sig]=1,used++;
 const f=await runTry(trackId,ev,stage.frame,pair[0],stage);
@@ -1180,7 +1210,8 @@ token.log.push({frames:f,key:p.key,delta:p.dir*step,from:prev,cp:stage.index||0,
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
 onStep&&onStep(token,{key:p.key,delta:p.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
 break}
-for(const u of undo)u.e.f=u.f,u.e.on=u.on;
+ev.length=0;
+for(const e of before)ev.push(e);
 onStep&&onStep(token,null)}
 }}
 }finally{token.busy=!1}};
@@ -1361,7 +1392,7 @@ if(progEl.textContent!==line)progEl.textContent=line;
 // run is being re-measured.
 nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
 pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.")));
-pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes grouped moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, or one toggle reversed. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
+pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
 const paintBest=()=>{
 if(!moveRun){bestEl.textContent=tr("No run loaded \u2014 press Copy in the Copy run tab.");return}
@@ -1385,8 +1416,9 @@ const token=await optimizeRun(id,goal,(function(tk,step){
 const now=Date.now();
 if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
-const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":"";
-top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tag+step.key+(step.ai===2?"":" "+(step.delta>0?"+":"")+step.delta+" ms")));
+const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":step.ai===3?"\u2295 ":step.ai===4?"\u2296 ":"";
+const shift=!step.ai||step.ai===0||step.ai===1;
+top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tag+step.key+(shift?" "+(step.delta>0?"+":"")+step.delta+" ms":"")));
 top.appendChild(el("span","pt-rtime",fmtTime((step.frame||tk.best)+(step.cp?0:TIME_MARGIN))));
 row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight,paintBest()}
 else if(!step&&now-lastSay<250)return;
@@ -1795,6 +1827,11 @@ requestAnimationFrame(loop);
 }
 "loading"===document.readyState?document.addEventListener("DOMContentLoaded",buildUI):buildUI();
 })();
+
+
+
+
+
 
 
 
