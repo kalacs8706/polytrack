@@ -410,8 +410,10 @@ function driveRun(entry, opts) {
   const stride = Math.max(1, Math.floor(opts.stride || 1));
   const states = [];
   const controls = [];
+  let stall = 0;
   let bits = 0;
   let done = false;
+  let stuck = false;
 
   hostHook = (m) => {
     if (m && m.messageType === 10 && m.carStateBuffers) {
@@ -443,6 +445,15 @@ function driveRun(entry, opts) {
       if (states.length === before) continue;
       const state = states[states.length - 1];
       if (state.finished || state.frame >= cap) { done = true; break; }
+      // A network that never learned to accelerate would sit at the start line for the whole
+      // cap, which is minutes of wasted simulation per candidate. Two seconds in the same spot
+      // is a lost run, not a corner.
+      const previous = states.length > 1 ? states[states.length - 2] : null;
+      if (previous && !state.finished) {
+        const moved = Math.hypot(state.x - previous.x, state.z - previous.z);
+        stall = moved < 0.0005 ? stall + 1 : 0;
+        if (stall > 1500) { done = true; stuck = true; break; }
+      }
       if (policy) {
         const want = policyForward(
           policy, featuresOf(state, states.length > 1 ? states[states.length - 2] : null, bits));
@@ -491,6 +502,7 @@ function driveRun(entry, opts) {
   return {
     frames: last ? last.frame + 1 : 0,
     finished: !!(last && last.finished),
+    stuck,
     checkpoints,
     controls,
     ticks: states.length,

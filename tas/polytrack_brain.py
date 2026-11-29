@@ -261,8 +261,11 @@ def events_from_controls(controls):
 def describe(result):
     frames = int(result.get("frames") or 0)
     reached = [c.get("index") for c in result.get("checkpoints") or [] if isinstance(c.get("index"), int)]
-    return "%s%s" % (tas.fmt_time(frames), "" if result.get("finished") else
-                     "  (crashed after cp %d)" % (max(reached) if reached else 0))
+    if result.get("finished"):
+        return tas.fmt_time(frames)
+    if result.get("stuck"):
+        return "%s  (stopped at cp %d)" % (tas.fmt_time(frames), max(reached) if reached else 0)
+    return "%s  (crashed after cp %d)" % (tas.fmt_time(frames), max(reached) if reached else 0)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -549,6 +552,10 @@ def main(argv=None):
                                          "policy": brain.policy(), "cap": cap}), "driving a run")
         brain.runs += 1
         print("start  %s" % describe(base), flush=True)
+        if not base.get("finished") and not [c for c in base.get("checkpoints") or []
+                                             if isinstance(c.get("index"), int) and c["index"] > 0]:
+            print("  the cloned network is not driving yet - later generations can still find it;"
+                  " more generations and a clean seed run help", flush=True)
         remember(base)
 
         def snapshot():
