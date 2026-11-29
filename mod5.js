@@ -899,7 +899,11 @@ Object.assign(DE,{"Type copy to show the copy tools":"Tippe copy ein, um die Kop
 // search, so it learns this track and this run while the search goes. It also proposes moves the
 // one-toggle-at-a-time search never makes: a whole group of one key's toggles moved together, or
 // a single toggle reversed.
-const AI_IN=18,AI_HID=12,AI_STEPS=[1,5,25,100];
+const AI_IN=18,AI_HID=12;
+// The offsets the AI may shift a move by. A bandit over these ranges decides which sizes are
+// worth trying and a fresh offset is drawn inside the chosen range, so a shift is 1, 3, 7, 13,
+// 47 ... whatever the search has found pays, instead of a fixed 1/5/25/100 ms ladder.
+const AI_MAGS=[[1,3],[4,8],[9,16],[17,32],[33,64],[65,128],[129,320]];
 function aiNet(){
 const rnd=()=>(Math.random()*2-1)*.3;
 const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
@@ -947,7 +951,7 @@ const x=new Float32Array(AI_IN),k=MOVE_KEYS.indexOf(p.key);
 k>=0&&(x[k]=1);
 x[5]=Math.min(1,Math.log(1+p.n)/3);
 x[6]=p.dir;
-x[7]=Math.min(1,p.step/100);
+x[7]=Math.min(1,Math.log(1+p.step)/Math.log(321));
 x[8]=Math.min(1,p.meanF/Math.max(1,stage.frame));
 x[9]=Math.min(1,p.span/Math.max(1,stage.frame)*4);
 x[10]=p.on?1:-1;
@@ -963,12 +967,12 @@ return x}
 // The outcome in frames, normalised so the size of a step does not decide its target: a 1 ms move
 // that saves 4 frames and a 100 ms move that saves 40 score the same. A move that is slower,
 // crashes or misses the stage scores below zero, so the network learns what to avoid too.
-function aiTarget(stage,f,step){
+function aiTarget(stage,f){
 if(!f||f>=stage.frame)return-1;
-return Math.min(4,(stage.frame-f)/Math.max(60,step*8))}
+return Math.min(4,(stage.frame-f)/Math.max(50,stage.frame*.002))}
 // Candidate moves for one round. Single toggles are what the algorithm tries; the groups and the
 // reversals are the moves it cannot reach, which is where the AI pass can find something new.
-function aiProps(ev,step,stage){
+function aiProps(ev,delta,stage){
 const out=[],seen=Object.create(null),within=[];
 for(let i=0;i<ev.length;i++)ev[i].f<=stage.frame&&within.push(i);
 const push=(p)=>{
@@ -985,8 +989,8 @@ return!1};
 for(const i of within){
 const e=ev[i];
 for(const d of [-1,1]){
-const f=e.f+d*step;
-f>=0&&f<=stage.frame&&push({kind:0,key:e.k,dir:d,step:step,n:1,on:!!e.on,edits:[{i:i,f:f}],meanF:f,span:0,dense:0})}}
+const f=e.f+d*delta;
+f>=0&&f<=stage.frame&&push({kind:0,key:e.k,dir:d,step:delta,n:1,on:!!e.on,edits:[{i:i,f:f}],meanF:f,span:0,dense:0})}}
 const byKey=Object.create(null);
 for(const i of within){const e=ev[i];(byKey[e.k]=byKey[e.k]||[]).push(i)}
 for(const k in byKey){
@@ -997,28 +1001,28 @@ const ids=list.slice(a,a+win),first=ev[ids[0]].f,last=ev[ids[ids.length-1]].f;
 for(const d of [-1,1]){
 const edits=[];
 let ok=!0;
-for(const i of ids){const f=ev[i].f+d*step;if(f<0||f>stage.frame){ok=!1;break}edits.push({i:i,f:f})}
-ok&&push({kind:1,key:k,dir:d,step:step,n:ids.length,on:!!ev[ids[0]].on,edits:edits,meanF:(first+last)/2,span:last-first,dense:ids.length})}}}
+for(const i of ids){const f=ev[i].f+d*delta;if(f<0||f>stage.frame){ok=!1;break}edits.push({i:i,f:f})}
+ok&&push({kind:1,key:k,dir:d,step:delta,n:ids.length,on:!!ev[ids[0]].on,edits:edits,meanF:(first+last)/2,span:last-first,dense:ids.length})}}}
 for(const i of within){
 if(Math.random()>.5)continue;
 const e=ev[i];
-push({kind:2,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[{i:i,on:!e.on}],meanF:e.f,span:0,dense:0})}
+push({kind:2,key:e.k,dir:0,step:delta,n:1,on:!!e.on,edits:[{i:i,on:!e.on}],meanF:e.f,span:0,dense:0})}
 // A toggle inserted at a frame, around every existing toggle of that key and in the middle of
 // its longer gaps. The new toggle takes the opposite state, so it is a tap or a release.
 for(const k of MOVE_KEYS){
 const own=[];
 for(const i of within)ev[i].k===k&&own.push(ev[i]);
 const spots=[];
-for(const e of own)spots.push(e.f-step,e.f+step);
-for(let i=1;i<own.length;i++){const a=own[i-1].f,b=own[i].f;b-a>2*step&&spots.push(Math.round((a+b)/2))}
+for(const e of own)spots.push(e.f-delta,e.f+delta);
+for(let i=1;i<own.length;i++){const a=own[i-1].f,b=own[i].f;b-a>2*delta&&spots.push(Math.round((a+b)/2))}
 for(const f of spots){
 if(f<0||f>stage.frame||hasAt(k,f))continue;
 const on=!stateAt(k,f);
-push({kind:3,key:k,dir:0,step:step,n:1,on:on,edits:[],add:{f:f,k:k,on:on},meanF:f,span:0,dense:0})}}
+push({kind:3,key:k,dir:0,step:delta,n:1,on:on,edits:[],add:{f:f,k:k,on:on},meanF:f,span:0,dense:0})}}
 // A toggle deleted outright.
 for(const i of within){
 const e=ev[i];
-push({kind:4,key:e.k,dir:0,step:step,n:1,on:!!e.on,edits:[],rm:[i],meanF:e.f,span:0,dense:0})}
+push({kind:4,key:e.k,dir:0,step:delta,n:1,on:!!e.on,edits:[],rm:[i],meanF:e.f,span:0,dense:0})}
 return out}
 let optMode="ai";
 try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||(optMode=v)}catch(e){}
@@ -1076,7 +1080,7 @@ r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
 const mode=optMode;
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
@@ -1154,9 +1158,9 @@ if(!gain)break}}
 // faster - but the network ranks the candidates and the pool includes grouped moves and
 // reversals. A round ends at its first kept move, because that changes every later candidate.
 const runAiStage=async function(stage){
-token.busy=!0;
+token.busy=!0,token.aiPhase=!0;
 try{
-const net=token.ai.net,hid=new Float32Array(AI_HID);
+const net=token.ai.net,hid=new Float32Array(AI_HID),ai=token.ai;
 const ranked=(props)=>{
 const score=(p)=>Math.max(-2,Math.min(4,aiFwd(net,aiFeat(p,stage,token),hid)))+(Math.random()-.5)*.15;
 const singles=[],others=[];
@@ -1174,22 +1178,37 @@ for(let i=0,j=0;i<singles.length||j<others.length;){
 for(let k=0;k<every&&i<singles.length;k++)out.push(singles[i++]);
 if(j<others.length)out.push(others[j++])}
 return out};
-for(const step of AI_STEPS){
-let used=0;
-// Candidates already simulated at this step. Without this the network ranks the same top few
-// every round, which is what made the first version miss moves the algorithm finds: each round
-// re-tried the same candidates and the rest of the pool was never reached.
+// Draw an offset range by weight, then an exact offset inside it.
+const drawMag=()=>{
+// After a win the offset is nudged by a frame or two instead of redrawn from scratch: the
+// frame that helped is usually near the frame that helps most.
+if(ai.lastDelta&&Math.random()<.35){
+const d=Math.max(1,Math.min(320,ai.lastDelta+(Math.random()<.5?-1:1)*(1+Math.floor(Math.random()*3))));
+let bb=0;
+for(;bb<AI_MAGS.length-1;bb++)if(d<=AI_MAGS[bb][1])break;
+return {b:bb,delta:d}}
+const w=ai.magW;
+let total=0;
+for(const x of w)total+=x;
+let r=Math.random()*total,b=0;
+for(;b<w.length-1;b++){r-=w[b];if(r<=0)break}
+const band=AI_MAGS[b];
+return {b:b,delta:band[0]+Math.floor(Math.random()*(band[1]-band[0]+1))}};
+const budget=300;
+let used=0,quiet=0;
+// Candidates already simulated at this stage. Without this the network ranks the same top few
+// every round and the rest of the pool is never reached.
 const tried=Object.create(null);
-const budget=step<=1?150:step<=5?70:step<=25?45:25;
-// Every round draws fresh candidates, so a round without a gain is not the end of the step: the
-// step ends when its budget is spent or nothing is left to try.
-for(let round=0;round<12;round++){
+for(let round=0;round<40&&used<budget;round++){
 if(token.stop||token.skip)return;
-const cap=Math.min(step<=5?18:step<=25?14:10,budget-used);
+const cap=Math.min(18,budget-used);
 if(cap<=0)break;
-let props=ranked(aiProps(ev,step,stage).filter((p=>!tried[p.sig])));
-if(!props.length)break;
+const mag=drawMag();
+let props=aiProps(ev,mag.delta,stage).filter((p=>!tried[p.sig]));
+if(!props.length){quiet++;continue}
+props=ranked(props);
 if(props.length>cap)props=props.slice(0,cap);
+let gain=!1;
 for(let pi=0;pi<props.length;pi++){
 if(token.stop||token.skip)return;
 // A copy of the input list, so an added or deleted toggle can be undone exactly.
@@ -1197,26 +1216,31 @@ const p=props[pi],before=ev.map((x=>({f:x.f,k:x.k,on:!!x.on})));
 for(const ed of p.edits){const e=ev[ed.i];null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
 if(p.rm&&p.rm.length)for(const i of p.rm.slice().sort(((a,b)=>b-a)))ev.splice(i,1);
 if(p.add){let at=ev.findIndex((x=>x.f>p.add.f));at<0&&(at=ev.length),ev.splice(at,0,{f:p.add.f,k:p.add.k,on:!!p.add.on})}
-token.pass={step:step,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
+token.pass={step:mag.delta,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
 token.tried++,tried[p.sig]=1,used++;
 const f=await runTry(trackId,ev,stage.frame,pair[0],stage);
 recordSims(token,1);
-token.ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f,step),hid);
+ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f),hid);
 if(f&&f<stage.frame){
 const prev=stage.frame;
 stage.frame=f,token.stageFrame=f;
 // The trajectory just changed, so what failed before is no longer a fact about this run.
 for(const k in tried)delete tried[k];
-token.log.push({frames:f,key:p.key,delta:p.dir*step,from:prev,cp:stage.index||0,ai:p.kind});
+token.log.push({frames:f,key:p.key,delta:p.dir*mag.delta,from:prev,cp:stage.index||0,ai:p.kind});
 // The finish stage scores the run's own time, so the editor can follow it move by move.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
-onStep&&onStep(token,{key:p.key,delta:p.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
+onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
+gain=!0;
 break}
 ev.length=0;
 for(const e of before)ev.push(e);
 onStep&&onStep(token,null)}
-}}
-}finally{token.busy=!1}};
+// Multiplicative weights: a range that just paid gets drawn more, one that never helps fades.
+if(gain)ai.magW[mag.b]=Math.min(24,ai.magW[mag.b]*1.5),ai.lastDelta=mag.delta,quiet=0;
+else ai.magW[mag.b]=Math.max(.25,ai.magW[mag.b]*.97),quiet++;
+if(quiet>=5&&used>=36)break
+}
+}finally{token.aiPhase=!1,token.busy=!1}};
 // TAS runs the search in stages: one per checkpoint in turn, then the finish. A stage is scored
 // by the frame its own checkpoint is crossed on, so a move that helps reach it is kept even
 // when the rest of the run comes out slower; the next stage then starts from that result.
@@ -1368,7 +1392,7 @@ const done=Math.max(0,p.total-p.left),rate=tk.rate.rate||0;
 const per=tk.tried>0?tk.sims/tk.tried:2;
 let eta="";
 if(p.left>0&&rate>0&&per>0)eta=" \u00b7 "+tr("ETA")+" "+fmtEta(p.left*per*60/rate);
-line=tr("pass")+" "+(p.round||1)+"/12 \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+done+"/"+p.total+" "+tr("tested")+eta}
+line=tr("pass")+" "+(p.round||1)+(tk.aiPhase?"":"/12")+" \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+done+"/"+p.total+" "+tr("tested")+eta}
 // A finished search leaves no line behind: "measuring…" would claim work that is not running.
 if(!tk.busy&&tk!==optSearch)line="";
 if(progEl.textContent!==line)progEl.textContent=line;
@@ -1388,7 +1412,7 @@ splitsEl.appendChild(row)};
 for(const r of rows)add((r.active?"\u25b8 ":"")+"CP "+r.index,r.frame,r.active,live&&r.index>tk.stage);
 if(fin)add(tr("Finish"),fin,!1,!1)}
 const p=tk.pass||{step:0,round:0,left:0,total:0};
-const line=(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish"))+(tk.skip?" \u00b7 "+tr("skipping\u2026"):tk.busy&&p.step?" \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+tr("pass")+" "+p.round+"/12 \u00b7 "+p.left+"/"+p.total+" "+tr("moves left"):" \u00b7 "+tr("measuring\u2026"));
+const line=(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish"))+(tk.skip?" \u00b7 "+tr("skipping\u2026"):tk.busy&&p.step?" \u00b7 "+tr("step")+" "+p.step+" ms \u00b7 "+tr("pass")+" "+p.round+(tk.aiPhase?"":"/12")+" \u00b7 "+p.left+"/"+p.total+" "+tr("moves left"):" \u00b7 "+tr("measuring\u2026"));
 if(progEl.textContent!==line)progEl.textContent=line;
 // The stage is drawn only when it can be skipped, so the button never looks live while the
 // run is being re-measured.
