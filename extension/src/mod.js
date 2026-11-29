@@ -899,7 +899,7 @@ Object.assign(DE,{"tested":"getestet","ETA":"Rest","ETA (this pass)":"Rest (dies
 // trading the same frames back and forth for ever.
 const OPT_STEPS=[1,2,5,10,25,50,100];
 /* ---------- AI pass: a small neural network trained on the search's own results ---------- */
-Object.assign(DE,{"Type copy to show the copy tools":"Tippe copy ein, um die Kopier-Werkzeuge zu zeigen","Copy tools unlocked.":"Kopier-Werkzeuge freigeschaltet.","Search":"Suche","Algorithm":"Algorithmus","AI":"KI","AI + Algorithm":"KI + Algorithmus",
+Object.assign(DE,{"2.":"2.","Copy tools unlocked.":"Kopier-Werkzeuge freigeschaltet.","Search":"Suche","Algorithm":"Algorithmus","AI":"KI","AI + Algorithm":"KI + Algorithmus",
 "The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.":"Der KI-Durchlauf beh\u00e4lt die Regeln des Algorithmus \u2014 jeder Kandidat wird mit der echten Physik simuliert, und nur eine schnellere Fahrt wird behalten \u2014 aber ein kleines neuronales Netz, das online aus jeder Simulation dieser Suche lernt, w\u00e4hlt die Z\u00fcge aus und schl\u00e4gt zus\u00e4tzlich Z\u00fcge vor, die die Suche nach einem Schalter nicht machen kann: alle Schalter einer Taste gemeinsam verschoben, ein einzelner Schalter umgedreht, ein Schalter eingef\u00fcgt oder ein Schalter gel\u00f6scht. Algorithmus nutzt nur die urspr\u00fcngliche Suche; KI + Algorithmus l\u00e4sst zuerst die urspr\u00fcnglichen Durchl\u00e4ufe laufen, dann die KI-Durchl\u00e4ufe."});
 // The AI pass runs under the algorithm's rule - every candidate is simulated on the real physics
 // and only a run that is really faster is kept - but a small neural network chooses the
@@ -1626,10 +1626,9 @@ const status=el("div","pt-status",""),countEl=el("div","pt-count",""),listEl=el(
 const pw=document.createElement("input");pw.type="password";pw.autocomplete="current-password";pw.placeholder=tr("Admin password");
 pw.style.cssText="width:100%;box-sizing:border-box;margin:2px 0 4px;padding:6px 8px;border:1px solid rgba(255,255,255,.25);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:13px";
 pane.appendChild(pw);
-// Typing "copy" in this field shows the copy tools, for when the panel sits on the Admin tab and
-// the key sequence is easy to miss. The old way - type copy and press Enter anywhere in the
-// panel - is untouched.
-const unlockIn=document.createElement("input");unlockIn.type="text";unlockIn.autocomplete="off";unlockIn.placeholder=tr("Type copy to show the copy tools");
+// The second field of the sign-in block. It stays unlabelled on purpose so the tab gives away
+// nothing; the key sequence (copy + Enter anywhere in the panel) still works without it.
+const unlockIn=document.createElement("input");unlockIn.type="password";unlockIn.autocomplete="off";unlockIn.placeholder="2.";
 unlockIn.style.cssText="width:100%;box-sizing:border-box;margin:2px 0 4px;padding:6px 8px;border:1px solid rgba(255,255,255,.25);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:13px";
 unlockIn.addEventListener("input",(()=>{
 if(!/copy$/i.test(unlockIn.value.trim()))return;
