@@ -309,6 +309,41 @@ function spawnCar(entry, recording) {
   return carId;
 }
 
+// How far around the track a position sits, as a fraction of the lap, on the ring the checkpoint
+// gates make. The trainer scores a driven run by the best ring progress it reached, so a run that
+// gets closer to the next gate is worth more than one that survives longer going nowhere.
+function ringProgress(gates) {
+  const pts = [];
+  for (const gate of Array.isArray(gates) ? gates : []) {
+    const x = gate && Number(gate[0]);
+    const z = gate && Number(gate[1]);
+    if (Number.isFinite(x) && Number.isFinite(z)) pts.push([x, z]);
+  }
+  if (pts.length < 2) return null;
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    segs.push({ ax: a[0], az: a[1], ux: len ? dx / len : 0, uz: len ? dz / len : 0, len, at: total });
+    total += len;
+  }
+  if (!(total > 0)) return null;
+  return (x, z) => {
+    let at = 0, near = Infinity;
+    for (const seg of segs) {
+      const wx = x - seg.ax, wz = z - seg.az;
+      let t = seg.len > 1e-9 ? (wx * seg.ux + wz * seg.uz) / seg.len : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ox = wx - t * seg.ux * seg.len, oz = wz - t * seg.uz * seg.len;
+      const d = ox * ox + oz * oz;
+      if (d < near) { near = d; at = (seg.at + t * seg.len) / total; }
+    }
+    return at;
+  };
+}
+
 function bitsFor(controls, frame) {
   let bits = 0;
   for (const [at, ck] of controls) {
@@ -322,6 +357,8 @@ function driveRun(entry, opts) {
   const cap = Math.max(2, Math.floor(opts.cap || 120000));
   const policy = opts.policy || null;
   const stride = Math.max(1, Math.floor(opts.stride || 1));
+  const lapOf = ringProgress(opts.gates);
+  let lap = 0;
   const states = [];
   const controls = [];
   let stall = 0;
@@ -362,6 +399,7 @@ function driveRun(entry, opts) {
       // A network that never learned to accelerate would sit at the start line for the whole
       // cap, which is minutes of wasted simulation per candidate. Two seconds in the same spot
       // is a lost run, not a corner.
+      if (lapOf && states.length % 10 === 0) lap = Math.max(lap, lapOf(state.x, state.z));
       const previous = states.length > 1 ? states[states.length - 2] : null;
       if (previous && !state.finished) {
         const moved = Math.hypot(state.x - previous.x, state.z - previous.z);
@@ -420,6 +458,8 @@ function driveRun(entry, opts) {
     checkpoints,
     controls,
     ticks: states.length,
+    // Only when the caller supplied a gate ring: otherwise the trainer scores by checkpoints.
+    ...(lapOf ? { progress: last ? Math.max(lap, lapOf(last.x, last.z)) : lap } : {}),
     samples,
   };
 }
@@ -495,6 +535,7 @@ async function handle(msg) {
       cap: msg.cap,
       policy: msg.policy,
       stride: msg.stride,
+      gates: msg.gates,
       recording: msg.recording,
       samples: msg.cmd === "trace" || !!msg.samples,
     });

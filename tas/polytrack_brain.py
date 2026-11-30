@@ -12,9 +12,10 @@ How it learns
   worker (`--in run.json`), which records what the car saw and which keys were held on every
   frame. Fitting the network to those pairs is behaviour cloning: it learns to drive like you.
 * Then it keeps training by driving. Every candidate network drives a whole run; the run's
-  finish time (or, if it crashed, how far it got) is its score, and a policy-search step -
-  OpenAI-ES with antithetic samples - moves the weights towards the networks that drove best.
-  Every run is therefore a training sample, and one generation is a batch of runs.
+  finish time is its score, or - if it crashed - how far around the track it got, measured
+  against the track's checkpoint gates. A generation perturbs the best network so far, and the
+  best run of the batch replaces it only when it scores better, so training only ever moves to a
+  network that actually drove further. Every run is a training sample.
 * The brain is stored online, so the next session continues from it instead of starting over:
   the weights, the number of runs it has driven, its best time and its best generated run are
   kept per track on the PolyTrack API worker (D1).
@@ -200,12 +201,13 @@ def trace_run(pool, track_id, recording, cap, stride):
     return check(reply, "tracing the run")
 
 
-def drive_many(pool, track_id, policies, cap):
+def drive_many(pool, track_id, policies, cap, gates=None):
     """One policy per host, so the candidates of a generation really run at the same time."""
     if len(policies) == 1 or len(pool.hosts) == 1:
         # One physics process: the candidates run one after another on it.
         return [check(pool.hosts[0].call({"cmd": "drive", "trackId": track_id,
-                                          "policy": policy, "cap": cap}), "driving a run")
+                                          "policy": policy, "cap": cap, "gates": gates}),
+                      "driving a run")
                 for policy in policies]
 
     from concurrent.futures import ThreadPoolExecutor
@@ -223,8 +225,8 @@ def drive_many(pool, track_id, policies, cap):
             time.sleep(0.004)
         try:
             results[index] = check(pool.hosts[host].call(
-                {"cmd": "drive", "trackId": track_id, "policy": policies[index], "cap": cap}),
-                "driving a run")
+                {"cmd": "drive", "trackId": track_id, "policy": policies[index], "cap": cap,
+                 "gates": gates}), "driving a run")
         finally:
             with lock:
                 free.append(host)
@@ -234,14 +236,31 @@ def drive_many(pool, track_id, policies, cap):
     return results
 
 
-def score_of(result, cap):
-    """Lower is better: a finished run is its finish time, a crash is how far it got."""
-    if result.get("finished"):
-        return float(result.get("frames") or cap)
+def progress_of(result):
+    """How far around the lap a run got, as a fraction of the gate ring.
+
+    The host measures it from the car's own positions against the track's checkpoint gates, so it
+    needs no checkpoints to have been crossed: a run that got halfway to the next gate scores
+    halfway up that segment instead of scoring nothing.
+    """
+    if result.get("progress") is not None:
+        return max(0.0, min(1.0, float(result.get("progress") or 0.0)))
     reached = [c.get("index") for c in result.get("checkpoints") or []
                if isinstance(c.get("index"), int)]
-    checkpoint = max(reached) if reached else 0
-    return 2_000_000.0 - checkpoint * 100_000.0 - min(int(result.get("frames") or 0), cap)
+    return min(1.0, (max(reached) if reached else 0) / 8.0)
+
+
+def score_of(result, cap):
+    """Lower is better: a finish time, otherwise how far around the lap the run got.
+
+    Progress, not survival. The old score paid a run for lasting longer and only paid it for a
+    checkpoint every 100,000 frames, so circling near the start line for the whole cap scored
+    better than driving a real corner and crashing, and the search learned to circle.
+    """
+    if result.get("finished"):
+        return float(result.get("frames") or cap)
+    return (2_000_000.0 - 1_000_000.0 * progress_of(result)
+            - min(int(result.get("frames") or 0), cap) / 1000.0)
 
 
 def events_from_controls(controls):
@@ -263,9 +282,10 @@ def describe(result):
     reached = [c.get("index") for c in result.get("checkpoints") or [] if isinstance(c.get("index"), int)]
     if result.get("finished"):
         return tas.fmt_time(frames)
+    where = "lap %d%% at cp %d" % (round(100 * progress_of(result)), max(reached) if reached else 0)
     if result.get("stuck"):
-        return "%s  (stopped at cp %d)" % (tas.fmt_time(frames), max(reached) if reached else 0)
-    return "%s  (crashed after cp %d)" % (tas.fmt_time(frames), max(reached) if reached else 0)
+        return "%s  (stopped, %s)" % (tas.fmt_time(frames), where)
+    return "%s  (crashed, %s)" % (tas.fmt_time(frames), where)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -355,38 +375,38 @@ def train_clone(brain, samples, epochs=3, rate=0.02, momentum=0.9, limit=6000, l
     return loss
 
 
-def generation(pool, brain, cap, pairs, sigma, rate):
-    """One policy-search step: drive a batch of perturbed brains, move towards the good ones."""
-    size = len(brain.weights)
-    current = brain.weights
+def generation(pool, brain, cap, pairs, sigma, rate, gates=None):
+    """One elitist step: drive the best network so far and a batch of perturbed copies of it.
+
+    The best candidate replaces the centre only when it scores better than the centre did on the
+    same batch. The old step averaged a rank-weighted gradient over eight samples of a 556-weight
+    policy and always moved, which at that sample count is a random walk: it could step away from
+    the clone and from its own best runs and never come back. Elitist replacement makes every
+    accepted generation an improvement, so the score is monotone and a stop is never a loss.
+    """
+    center = list(brain.weights)
+    size = len(center)
     seeds = [[random.gauss(0.0, 1.0) for _ in range(size)] for _ in range(max(1, int(pairs)))]
-    candidates = [current]
+    candidates = [center]
     for seed in seeds:
-        candidates.append([w + sigma * e for w, e in zip(current, seed)])
-        candidates.append([w - sigma * e for w, e in zip(current, seed)])
+        candidates.append([w + sigma * e for w, e in zip(center, seed)])
+        candidates.append([w - sigma * e for w, e in zip(center, seed)])
     policies = [{"in": brain.inputs, "hid": brain.hidden, "w": weights} for weights in candidates]
-    results = drive_many(pool, brain.track_id, policies, cap)
+    results = drive_many(pool, brain.track_id, policies, cap, gates)
     scores = [score_of(result, cap) for result in results]
+    laps = [progress_of(result) for result in results]
 
-    order = sorted(range(len(candidates)), key=lambda i: scores[i])
-    rank_of = [0.0] * len(candidates)
-    for place, index in enumerate(order):
-        rank_of[index] = (len(candidates) - 1 - place) / float(len(candidates) - 1) - 0.5
-
-    # Lower score is better, so the estimate of the gradient points towards the high ranks:
-    # w <- w + lr * sum(rank * eps) / (2 * pairs * sigma).
-    gradient = [0.0] * size
-    for index, seed in enumerate(seeds):
-        weight = rank_of[1 + 2 * index] - rank_of[2 + 2 * index]
-        for i in range(size):
-            gradient[i] += weight * seed[i]
-    scale = 1.0 / (len(seeds) * 2 * sigma)
-    brain.weights = [w + rate * g * scale for w, g in zip(current, gradient)]
-
-    best_index = order[0]
-    return {"scores": scores, "results": results, "best": results[best_index],
-            "best_weights": candidates[best_index], "best_score": scores[best_index],
-            "mean": sum(scores) / len(scores)}
+    best_index = min(range(len(candidates)), key=lambda i: scores[i])
+    improved = scores[best_index] < scores[0] - 1e-9
+    if improved:
+        take = min(1.0, max(0.0, float(rate)))
+        brain.weights = [w + take * (v - w)
+                         for w, v in zip(center, candidates[best_index])]
+    return {"scores": scores, "results": results, "laps": laps,
+            "best": results[best_index], "best_weights": candidates[best_index],
+            "best_score": scores[best_index], "best_lap": laps[best_index],
+            "improved": improved, "mean": sum(scores) / len(scores),
+            "mean_lap": sum(laps) / len(laps)}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -483,15 +503,17 @@ def main(argv=None):
                         help="continue the stored brain instead of replaying --in")
     parser.add_argument("--fresh", action="store_true", help="ignore the stored brain and start over")
     parser.add_argument("--generations", type=int, default=8, help="batches of runs to drive (8)")
-    parser.add_argument("--pairs", type=int, default=4,
-                        help="perturbed brains per generation, two runs each (4)")
+    parser.add_argument("--pairs", type=int, default=12,
+                        help="perturbed brains per generation, two runs each (12)")
     parser.add_argument("--hidden", type=int, default=DEFAULT_HIDDEN, help="hidden units (24)")
-    parser.add_argument("--sigma", type=float, default=0.06, help="policy-search noise (0.06)")
-    parser.add_argument("--rate", type=float, default=0.05, help="policy-search step (0.05)")
+    parser.add_argument("--sigma", type=float, default=0.01,
+                        help="policy-search noise as a share of the weights, annealed down (0.01)")
+    parser.add_argument("--rate", type=float, default=1.0,
+                        help="how much of the winning step to take, 1 is all of it (1.0)")
     parser.add_argument("--epochs", type=int, default=3, help="behaviour-cloning passes (3)")
     parser.add_argument("--stride", type=int, default=2, help="learn from every Nth frame (2)")
     parser.add_argument("--cap", type=int, default=0,
-                        help="give up after this many frames (default: 4x the seed run)")
+                        help="give up after this many frames (default: 2x the seed run)")
     parser.add_argument("--workers", type=int, default=0, help="physics processes (default: CPU cores)")
     parser.add_argument("--speed", type=float, help="car speed the runs were driven with")
     parser.add_argument("--node", default="node", help="the node binary that runs the physics host")
@@ -558,7 +580,7 @@ def main(argv=None):
     cap = int(args.cap or 0)
     if not cap:
         base = int(seeds[0].get("frames") or 0) if seeds else (brain.best_ms if brain else 0)
-        cap = max(30000, int(base * 4) if base else 120000)
+        cap = max(30000, int(base * 2) if base else 120000)
 
     print("PolyTrack brain: %s  %d worker%s  cap %s" % (
         track_id[:8], workers, "" if workers == 1 else "s", tas.fmt_time(cap)), flush=True)
@@ -573,6 +595,8 @@ def main(argv=None):
     best_frames = int(brain.best_ms) if brain and brain.best_recording else 0
     best_recording = brain.best_recording if brain else ""
     best_weights = None
+    best_score = float("inf")
+    best_progress = 0.0
     try:
         inputs = feature_count(pool)
         if not inputs:
@@ -584,6 +608,19 @@ def main(argv=None):
         if brain is None:
             brain = Brain(inputs, args.hidden, track_id=track_id)
         brain.track_id = track_id
+
+        # The checkpoint gates in lap order: the ring the host scores progress on, so a run that
+        # gets closer to the next gate earns something even when it never reaches it.
+        gates = []
+        try:
+            gates = [[float(g["x"]), float(g["z"])]
+                     for g in pool.track(track_id).get("gates") or []]
+        except (tas.PhysicsError, KeyError, TypeError, ValueError):
+            gates = []
+        if len(gates) >= 2:
+            print("  track model: %d gates, scoring by lap progress" % len(gates), flush=True)
+        else:
+            print("  no gate ring in this pack - scoring by checkpoints only", flush=True)
 
         # Cheap proof that a driven run can be written down and replayed here, before any
         # training: one short drive, its keys encoded as a recording, replayed on the same
@@ -611,8 +648,19 @@ def main(argv=None):
                 print("behaviour cloning:", flush=True)
                 train_clone(brain, samples, epochs=args.epochs, log=lambda text: print(text, flush=True))
 
-        def remember(result, weights=None):
-            nonlocal best_frames, best_recording, best_weights
+        def best_text():
+            if best_frames:
+                return "best " + tas.fmt_time(best_frames)
+            if best_progress > 0:
+                return "best lap %d%%" % round(100 * best_progress)
+            return "best -"
+
+        def note(result, weights, score):
+            """Remember the best-scoring network, and with it the fastest finished run."""
+            nonlocal best_score, best_frames, best_recording, best_weights, best_progress
+            if score < best_score - 1e-9:
+                best_score, best_weights = score, list(weights)
+                best_progress = progress_of(result)
             if not result.get("finished"):
                 return False
             frames = int(result.get("frames") or 0)
@@ -625,32 +673,35 @@ def main(argv=None):
                     sorted((e["f"], e["k"], bool(e["on"]))
                            for e in tas.decode_events(recording)):
                 raise BrainError("could not write the keys back as a recording")
-            best_frames, best_weights = frames, list(weights or brain.weights)
-            best_recording = recording
+            best_frames, best_recording = frames, recording
             return True
 
         base = check(pool.hosts[0].call({"cmd": "drive", "trackId": track_id,
-                                         "policy": brain.policy(), "cap": cap}), "driving a run")
+                                         "policy": brain.policy(), "cap": cap, "gates": gates}),
+                     "driving a run")
         brain.runs += 1
         print("start  %s" % describe(base), flush=True)
-        if not base.get("finished") and not [c for c in base.get("checkpoints") or []
-                                             if isinstance(c.get("index"), int) and c["index"] > 0]:
+        note(base, brain.weights, score_of(base, cap))
+        if not base.get("finished") and progress_of(base) <= 0.0:
             print("  the cloned network is not driving yet - later generations can still find it;"
                   " more generations and a clean seed run help", flush=True)
-        remember(base)
 
         for index in range(max(0, int(args.generations))):
-            step = generation(pool, brain, cap, args.pairs, args.sigma, args.rate)
+            # Shrink the noise as the search settles, so a late generation refines the best
+            # network instead of throwing it away on another wide jump.
+            sigma = max(0.0005, args.sigma / (1.0 + index / 120.0))
+            step = generation(pool, brain, cap, args.pairs, sigma, args.rate, gates)
             brain.runs += 1 + 2 * max(1, int(args.pairs))
             if args.debug:
-                print("  scores " + " ".join("%.0f" % s for s in step["scores"]), flush=True)
+                print("  lap " + " ".join("%d%%" % round(100 * p) for p in step["laps"]),
+                      flush=True)
                 print("  best candidate %s" % describe(step["best"]), flush=True)
-            if remember(step["best"], step["best_weights"]):
-                print("  new best %s" % tas.fmt_time(best_frames), flush=True)
+            if note(step["best"], step["best_weights"], step["best_score"]):
+                print("  new best run %s" % tas.fmt_time(best_frames), flush=True)
             store(brain, best_frames, best_recording, best_weights, args)
-            print("gen %d/%d  best %s  batch mean %s  runs %d  %.0fs" % (
-                index + 1, args.generations, tas.fmt_time(best_frames) if best_frames else "-",
-                tas.fmt_time(int(step["mean"])) if step["mean"] < 2_000_000 else "crash",
+            print("gen %d/%d  %s  batch lap %d%%  %s  runs %d  %.0fs" % (
+                index + 1, args.generations, best_text(), round(100 * step["mean_lap"]),
+                "improved" if step["improved"] else "no gain",
                 brain.runs, time.time() - started), flush=True)
 
         if best_weights:
@@ -681,8 +732,9 @@ def main(argv=None):
             pass
 
     if not best_frames or not best_recording:
-        print("\nNo generated run finished yet. Train more (--generations) or give it a run to "
-              "learn from (--in).", flush=True)
+        print("\nNo generated run finished yet - the best one got %d%% around the lap. Train more "
+              "(--generations), clone more runs (--in run1.json run2.json) or raise --cap."
+              % round(100 * best_progress), flush=True)
         return 1
 
     moves = len(tas.decode_events(best_recording))
