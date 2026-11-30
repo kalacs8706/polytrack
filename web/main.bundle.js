@@ -100,8 +100,14 @@ window.__ptCamPatch="PolyMod UI + IJKL orbit + HUD/gfx/debug/AA + drag/resize";
 function saveCheat(){persist(CHEATKEY,cheat)}
 function syncCheat(){try{const w=window.__ptSimWorker;if(w)w.postMessage({ptCheat:cheatState()})}catch(e){}}
 (function(){try{const P=Worker.prototype;if(P.__ptCheatHooked)return;const post=P.postMessage;
-P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptSimWorker=this,window.__ptRawPost=post;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}return void 0===t?post.call(this,m):post.call(this,m,t)};
-const addL=P.addEventListener;P.addEventListener=function(t,f,o){try{if("message"===t&&!this.__ptTapped){this.__ptTapped=1;addL.call(this,"message",function(ev){try{const d=ev&&ev.data;if(d&&d.ptCheatAck)window.__ptAckStats=d.ptCheatAck;if(d&&d.ptCtl){window.__ptCtlQ.push(d.ptCtl)}if(d&&"ptAutoReady" in d){try{window.__ptAutoReady&&window.__ptAutoReady(!!d.ptAutoReady)}catch(e){}}if(d&&d.ptStallTrace){window.__ptStallTrace=d.ptStallTrace;try{localStorage.setItem("ptStallTrace",JSON.stringify(d.ptStallTrace))}catch(e){};console.warn("[pt stall] frame "+d.ptStallTrace.at[0]+" at "+d.ptStallTrace.at[1]+" km/h")}}catch(e){}})}}catch(e){}return addL.call(this,t,f,o)};
+P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptSimWorker=this,window.__ptRawPost=post;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}
+// The brain is armed as its own message: the worker returns early on a message that carries
+// ptBrain, so folding it into the Init/CreateCar post would lose that post. A new race builds
+// a new worker, which is exactly when it has to be told again.
+const ret=void 0===t?post.call(this,m):post.call(this,m,t);
+try{if(window.__ptBrainPending&&m&&"object"==typeof m&&(0===m.messageType||3===m.messageType))post.call(this,{ptBrain:window.__ptBrainPending})}catch(e){}
+return ret};
+const addL=P.addEventListener;P.addEventListener=function(t,f,o){try{if("message"===t&&!this.__ptTapped){this.__ptTapped=1;addL.call(this,"message",function(ev){try{const d=ev&&ev.data;if(d&&d.ptCheatAck)window.__ptAckStats=d.ptCheatAck;if(d&&d.ptCtl){window.__ptCtlQ.push(d.ptCtl)}if(d&&"ptBrainReady" in d){try{window.__ptBrainReady&&window.__ptBrainReady(!!d.ptBrainReady)}catch(e){}}if(d&&"ptAutoReady" in d){try{window.__ptAutoReady&&window.__ptAutoReady(!!d.ptAutoReady)}catch(e){}}if(d&&d.ptStallTrace){window.__ptStallTrace=d.ptStallTrace;try{localStorage.setItem("ptStallTrace",JSON.stringify(d.ptStallTrace))}catch(e){};console.warn("[pt stall] frame "+d.ptStallTrace.at[0]+" at "+d.ptStallTrace.at[1]+" km/h")}}catch(e){}})}}catch(e){}return addL.call(this,t,f,o)};
 P.__ptCheatHooked=!0}catch(e){}})();
 const persist=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 const save=()=>persist(STORE,bind),saveGfx=()=>persist(GFXKEY,gfx),saveHud=()=>persist(HUDKEY,hud);
@@ -435,6 +441,7 @@ pane.appendChild(el("div","pt-hint","Car speed raises the engine force inside th
 }
 
 /* ---------- Debug tab ---------- */
+Object.assign(DE,{"Track model":"Streckenmodell","gates":"Toren","corners":"Kurven"});
 function fillDebug(){
 if(!debugEls)return;
 const d=debugEls;
@@ -445,11 +452,11 @@ d.tris.textContent=String(triangles);
 d.car.textContent=lastCar.x.toFixed(1)+", "+lastCar.y.toFixed(1)+", "+lastCar.z.toFixed(1);
 d.cam.textContent=Math.round(yaw*57.2958)+"\u00b0 / "+Math.round(pitch*57.2958)+"\u00b0";
 d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";
-d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");
+d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");d.model.textContent=window.__ptTrackModel?window.__ptTrackModel.gates+" "+tr("gates")+" \u00b7 "+window.__ptTrackModel.corners+" "+tr("corners"):tr("none");
 }
 function buildDebugTab(pane){
 debugEls={};
-const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["keys","Inputs"],["stall","Stall trace"]];
+const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"]];
 for(const pair of rows){const row=el("div","pt-row");row.appendChild(el("span","pt-label",pair[1]));const v=el("span","pt-meta","\u2014");debugEls[pair[0]]=v;row.appendChild(v);pane.appendChild(row)}
 const copy=el("button","pt-wide","Copy diagnostics");copy.type="button";
 copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,panel:window.__ptCamPatch,ua:navigator.userAgent};
@@ -498,6 +505,7 @@ function setCopySrc(v){copySrc="official"===v?"official":"mine";try{localStorage
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
 Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
+Object.assign(DE,{"Brain":"KI-Fahrer","Brain store":"KI-Speicher","Drive":"Fahren","runs":"Fahrten","no brain stored for this track":"für diese Strecke ist noch kein KI-Fahrer gespeichert","Fetching the brain\u2026":"KI-Fahrer wird geladen\u2026","Could not reach the brain store: ":"KI-Speicher nicht erreichbar: ","Brain driving":"KI-Fahrer fährt","Brain armed \u2014 start the race on this track and the network drives your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann fährt das Netz dein Auto","The brain was trained at a different car speed \u2014 set Cheats to that speed first.":"Der KI-Fahrer wurde mit anderem Tempo trainiert \u2014 setze die Cheats zuerst auf dieses Tempo.","This brain belongs to another track.":"Dieser KI-Fahrer gehört zu einer anderen Strecke.","Open the track you want to drive first.":"Öffne zuerst die Strecke, die du fahren willst.","no finished run yet":"noch keine Fahrt im Ziel"});
 
 // Stamp the settings a run was driven with into its leaderboard submission, so the
 // server (and everyone reading the board) can see it was driven with speed/grip changes.
@@ -856,7 +864,8 @@ const text=await trackTextFor(trackId);
 const parsed=n(9117).A.fromExportString(text),track=parsed&&parsed.trackData;
 if(!track)throw new Error("could not parse track");
 const mv=n(6421).A.createMountainVertices(track.getBounds());
-return simTrackCache[trackId]={save:track.toSaveString(),mv:mv}}
+const gates=trackGates(track);
+return simTrackCache[trackId]={save:track.toSaveString(),mv:mv,gates:gates}}
 async function postVerify(trackId,recording,targetFrames,carId,worker){
 const td=await simTrack(trackId);
 const w=worker||await verifyWorker();if(!w||"function"!=typeof w.postMessage)throw new Error("simulation worker not ready");
@@ -903,11 +912,64 @@ Object.assign(DE,{"2.":"2.","Copy tools unlocked.":"Kopier-Werkzeuge freigeschal
 // search, so it learns this track and this run while the search goes. It also proposes moves the
 // one-toggle-at-a-time search never makes: a whole group of one key's toggles moved together, or
 // a single toggle reversed.
-const AI_IN=18,AI_HID=12;
+// 18 move features, then 8 that describe the track under the move and the keys held there.
+const AI_IN=26,AI_HID=12;
 // The offsets the AI may shift a move by. A bandit over these ranges decides which sizes are
 // worth trying and a fresh offset is drawn inside the chosen range, so a shift is 1, 3, 7, 13,
 // 47 ... whatever the search has found pays, instead of a fixed 1/5/25/100 ms ladder.
 const AI_MAGS=[[1,3],[4,8],[9,16],[17,32],[33,64],[65,128],[129,320]];
+// What the AI knows about the track. The game's own part list carries the checkpoint gates in lap
+// order, so once the track the search simulates on has been parsed the network can be told where a
+// move happens: how far round the lap it is, which way the track runs there, how sharp the corner
+// ahead is and how much of this checkpoint segment is left. A move also gets the keys held at its
+// frame - the Debug tab's Inputs line - so the net can tell braking from steering. Without a
+// parsed track the track features stay 0 and the AI ranks exactly as before.
+function trackGates(td){
+const out=[];
+if(!td||"function"!=typeof td.forEachPart)return out;
+try{td.forEachPart((function(x,y,z,idx,rot,axis,color,order){null==order||out.push({order:Number(order),x:Number(x),z:Number(z)})}))}catch(e){return []}
+out.sort((function(a,b){return a.order-b.order}));
+return out}
+function trackModel(gates){
+const pts=[];
+for(const g of gates||[])if(g&&isFinite(g.x)&&isFinite(g.z))pts.push([+g.x,+g.z]);
+if(pts.length<2)return null;
+const segs=[];
+let total=0;
+for(let i=0;i<pts.length;i++){
+const a=pts[i],b=pts[(i+1)%pts.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.sqrt(dx*dx+dz*dz);
+segs.push({len:len,dx:len?dx/len:0,dz:len?dz/len:0,at:total}),total+=len}
+if(!(total>0))return null;
+let corners=0;
+for(let i=0;i<segs.length;i++){
+const s=segs[i],n=segs[(i+1)%segs.length],cross=s.dx*n.dz-s.dz*n.dx,dot=s.dx*n.dx+s.dz*n.dz;
+s.turn=Math.atan2(cross,dot),Math.abs(s.turn)>Math.PI/6&&corners++}
+return {segs:segs,total:total,corners:corners,gates:pts.length}}
+// Where a frame sits on that lap: the measured checkpoint frames say which gate segment the car is
+// in, and the frame's share of that segment says how far into it - the same place and heading the
+// Debug tab prints for the car, without another simulation.
+function trackAt(model,cps,frame){
+if(!model||!cps||!cps.length)return null;
+const segs=model.segs,n=segs.length,f=Math.max(0,+frame||0);
+let idx=n-1,f0=+cps[cps.length-1].frame||0,f1=0;
+for(let i=0;i<cps.length;i++){
+if(f<=+cps[i].frame){idx=Math.max(0,i-1),f0=idx?+cps[idx].frame||0:0,f1=+cps[i].frame||0;break}}
+const seg=segs[idx]||segs[0];
+if(!seg)return null;
+const t=Math.min(1,Math.max(0,(f-f0)/Math.max(1,f1-f0)));
+return {progress:Math.min(1,(seg.at+t*seg.len)/model.total),corner:Math.max(-1,Math.min(1,(seg.turn||0)/(Math.PI/2))),dx:seg.dx,dz:seg.dz,left:Math.max(0,1-t)}}
+function heldTable(ev){
+const table=Object.create(null);
+for(const e of ev)(table[e.k]=table[e.k]||[]).push([e.f,!!e.on]);
+const keys=Object.keys(table);
+for(const k of keys)table[k].sort((function(a,b){return a[0]-b[0]}));
+return table}
+function heldAt(table,k,f){
+const rows=table&&table[k];
+if(!rows||!rows.length)return !1;
+let lo=0,hi=rows.length;
+while(lo<hi){const mid=(lo+hi)>>1;rows[mid][0]<=f?lo=mid+1:hi=mid}
+return lo?rows[lo-1][1]:!1}
 function aiNet(){
 const rnd=()=>(Math.random()*2-1)*.3;
 const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
@@ -967,6 +1029,14 @@ x[15]=1;
 // A toggle that is added or deleted changes the list of moves itself, so it gets its own flags.
 x[16]=3===p.kind?1:0;
 x[17]=4===p.kind?1:0;
+// Where on the track the move sits, from the gates the parsed track carries.
+const place=trackAt(token&&token.trackModel,token&&token.cp,p.meanF);
+if(place){x[18]=place.progress,x[19]=place.corner,x[20]=place.dx,x[21]=place.dz,x[22]=place.left}
+// The keys held at that frame, exactly like the Debug tab's Inputs line and "held" count.
+const held=token&&token.aiHeld,up=heldAt(held,"up",p.meanF),down=heldAt(held,"down",p.meanF),right=heldAt(held,"right",p.meanF),left=heldAt(held,"left",p.meanF);
+x[23]=up&&!down?1:down&&!up?-1:0;
+x[24]=(right?1:0)-(left?1:0);
+x[25]=((up?1:0)+(down?1:0)+(right?1:0)+(left?1:0))/4;
 return x}
 // The outcome in frames, normalised so the size of a step does not decide its target: a 1 ms move
 // that saves 4 frames and a 100 ms move that saves 40 score the same. A move that is slower,
@@ -1098,6 +1168,9 @@ onStep&&onStep(token,null);
 workers=await simWorkers();
 if(!workers.length)throw new Error(tr("No simulation worker yet \u2014 start a race once, then the game has a physics worker."));
 const pair=workers.length>1?workers:[workers[0],workers[0]];
+// The AI reads the track once per search, from the file the simulations already run on.
+try{token.trackModel=trackModel((await simTrack(trackId)).gates)}catch(e){token.trackModel=null}
+if(token.trackModel)window.__ptTrackModel={trackId:trackId,gates:token.trackModel.gates,len:Math.round(token.trackModel.total),corners:token.trackModel.corners};
 const first=await measureEvents(trackId,ev,Math.max(2,token.best+2),workers[0]);
 recordSims(token,1);
 if(!first.fin)throw new Error(tr("This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again."));
@@ -1205,6 +1278,8 @@ let used=0,quiet=0;
 const tried=Object.create(null);
 for(let round=0;round<40&&used<budget;round++){
 if(token.stop||token.skip)return;
+// Which keys are held where, for every candidate of this round.
+token.aiHeld=heldTable(ev);
 const cap=Math.min(18,budget-used);
 if(cap<=0)break;
 const mag=drawMag();
@@ -1501,6 +1576,89 @@ return frames}
 async function copyToClipboard(text){
 try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return!0}}catch(e){}
 try{const ta=document.createElement("textarea");ta.value=text;ta.style.cssText="position:fixed;left:-9999px;top:0";document.body.appendChild(ta),ta.select();const ok=document.execCommand("copy");return ta.remove(),!!ok}catch(e){return!1}}
+
+/* ---------- Brain: let the network trained offline drive your car ---------- */
+// The brain is the run generator in tas/polytrack_brain.py: a small network that reads the car
+// every frame and presses the keys itself. Training needs hundreds of runs over several physics
+// processes, so it stays in Python; this tab only fetches the trained weights and the worker
+// runs the same forward pass (tools/ptphysics/brain.mjs is inlined into it by build_brain.cjs).
+const BRAIN_URL_KEY="ptBrainUrl",BRAIN_DEFAULT="https://polytrack-brain-jnt5kv-preview.freebuff.site";
+const brainBase=()=>{try{const v=localStorage.getItem(BRAIN_URL_KEY);return v&&v.trim()?v.trim().replace(/\/+$/,""):BRAIN_DEFAULT}catch(e){return BRAIN_DEFAULT}};
+window.__ptBrainOn=!1;window.__ptBrainPending=null;
+function brainChip(note){
+let c=document.getElementById("pt-brain");
+if(!c){c=document.createElement("div");c.id="pt-brain";c.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:52px;z-index:2147483646;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:6px;background:rgba(46,17,82,.94);color:#fff;font:13px/1.4 inherit;box-shadow:0 6px 18px rgba(0,0,0,.45);max-width:min(92vw,560px)";document.body.appendChild(c)}
+c.textContent="";
+const t=document.createElement("span");t.textContent=note;c.appendChild(t);
+const b=document.createElement("button");b.type="button";b.textContent=tr("Stop");
+b.style.cssText="padding:2px 8px;border:0;border-radius:3px;background:rgba(255,255,255,.16);color:#fff;font:inherit;cursor:pointer;white-space:nowrap";
+b.addEventListener("click",(e=>{e.preventDefault();brainOff()}));c.appendChild(b);
+}
+function brainOff(){
+window.__ptBrainOn=!1;window.__ptBrainPending=null;
+try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:null})}catch(e){}
+const c=document.getElementById("pt-brain");if(c)c.remove();
+}
+function brainArm(brain){
+window.__ptBrainOn=!0;
+window.__ptBrainPending={in:brain.inputs|0,hid:brain.hidden|0,w:brain.weights};
+// One driver at a time: the worker asks the brain first, but a leftover recording would take
+// over again the moment the brain is stopped.
+try{autoOff()}catch(e){}
+try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:window.__ptBrainPending})}catch(e){}
+brainChip(tr("Brain driving")+" \u2014 "+tr("Brain armed \u2014 start the race on this track and the network drives your car"));
+}
+window.__ptBrainReady=function(ok){try{console.log("[pt brain] worker has the network:",!!ok)}catch(e){}};
+function brainInfo(meta){
+const b=meta.brain||{},best=meta.bestMs||b.bestMs||0;
+return (meta.runs||b.runs||0)+" "+tr("runs")+" \u00b7 "+(best?tr("best")+" "+fmtTime(best):tr("no finished run yet"))+(b.hidden?" \u00b7 "+b.hidden+" hidden":"");
+}
+async function fetchBrain(base,trackId){
+const r=await fetch(base+"/v1/brain?trackId="+encodeURIComponent(trackId),{cache:"no-store"});
+if(!r.ok)throw new Error("http "+r.status);
+const d=await r.json(),b=d&&d.brain;
+if(!b||!Array.isArray(b.weights)||!b.inputs||!b.hidden)throw new Error(tr("no brain stored for this track"));
+return d;
+}
+function buildBrainTab(pane){
+const sel=document.createElement("select");sel.className="pt-num",sel.style.width="100%";
+const tracks=optTrackList();
+for(const t of tracks){const o=document.createElement("option");o.value=t.id,o.textContent=t.name;sel.appendChild(o)}
+const initial=curTrack.id||(tracks[0]&&tracks[0].id)||"";if(initial)sel.value=initial;
+const trackRow=el("div","pt-row");
+trackRow.appendChild(el("span","pt-label",tr("Track"))),trackRow.appendChild(sel),pane.appendChild(trackRow);
+const urlRow=el("div","pt-row"),urlIn=document.createElement("input");
+urlIn.type="text",urlIn.className="pt-num",urlIn.value=brainBase(),urlIn.style.flex="1",urlIn.style.minWidth="0",urlIn.title=tr("Brain store");
+urlIn.addEventListener("change",(ev=>{ev.preventDefault();try{localStorage.setItem(BRAIN_URL_KEY,urlIn.value.trim())}catch(e){}paint()}));
+urlRow.appendChild(el("span","pt-label",tr("Brain store"))),urlRow.appendChild(urlIn),pane.appendChild(urlRow);
+const info=el("div","pt-count",""),status=el("div","pt-status",""),row=el("div","pt-row");
+const refresh=el("button","pt-mini",tr("Refresh")),drive=el("button","pt-mini",tr("Drive")),stop=el("button","pt-mini",tr("Stop"));
+refresh.type="button",drive.type="button",stop.type="button";
+drive.disabled=!0,stop.disabled=!window.__ptBrainOn;
+row.appendChild(refresh),row.appendChild(drive),row.appendChild(stop);
+pane.appendChild(info),pane.appendChild(row),pane.appendChild(status);
+pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here."));
+const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
+let meta=null;
+const paint=async()=>{
+const id=sel.value||curTrack.id;
+drive.disabled=!0;meta=null;
+if(!id){info.textContent=tr("Open the track you want to drive first.");say("",!1);return}
+info.textContent=tr("Fetching the brain\u2026");say("",!1);
+try{meta=await fetchBrain(brainBase(),id);info.textContent=trackLabel(id)+" \u2014 "+brainInfo(meta);drive.disabled=false}
+catch(err){info.textContent=trackLabel(id);say((err&&err.message)||String(err),!0)}};
+refresh.addEventListener("click",(ev=>{ev.preventDefault();paint()}));
+sel.addEventListener("change",(ev=>{ev.preventDefault();paint()}));
+drive.addEventListener("click",(ev=>{ev.preventDefault();
+if(!meta||!meta.brain)return;
+const b=meta.brain,trained=+((b.template&&b.template.cheatSpeed)||1),now=+(cheatState().speed||1);
+if(b.trackId&&curTrack.id&&b.trackId!==curTrack.id){say(tr("This brain belongs to another track."),!0);return}
+if(Math.abs(trained-now)>0.001){say(tr("The brain was trained at a different car speed \u2014 set Cheats to that speed first."),!0);return}
+brainArm(b);stop.disabled=!1;say("",!1)}));
+stop.addEventListener("click",(ev=>{ev.preventDefault();brainOff();stop.disabled=!0}));
+paint();
+}
+
 function buildMoveTab(pane){
 const head=el("div","pt-row"),count=el("span","pt-count",""),undo=el("button","pt-mini","Undo");undo.type="button";
 head.appendChild(count),head.appendChild(undo),pane.appendChild(head);
@@ -1872,6 +2030,7 @@ addTab("Replays",buildReplaysTab);
 addTab("Copy run",buildCopyTab,!0);
 addTab("Move editor",buildMoveTab,!0);
 addTab("Optimize",buildOptTab,!0);
+addTab("Brain",buildBrainTab);
 addTab("HUD",buildHudTab);
 addTab("Graphics",buildGraphicsTab);
 addTab("Cheats",buildCheatsTab);
@@ -1908,47 +2067,6 @@ requestAnimationFrame(loop);
 }
 "loading"===document.readyState?document.addEventListener("DOMContentLoaded",buildUI):buildUI();
 })();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /*PT_MP_SHIM_START*/
 /* PolyMod multiplayer relay shim.
@@ -2180,6 +2298,49 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

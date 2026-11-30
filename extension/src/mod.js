@@ -445,6 +445,7 @@ pane.appendChild(el("div","pt-hint","Car speed raises the engine force inside th
 }
 
 /* ---------- Debug tab ---------- */
+Object.assign(DE,{"Track model":"Streckenmodell","gates":"Toren","corners":"Kurven"});
 function fillDebug(){
 if(!debugEls)return;
 const d=debugEls;
@@ -455,11 +456,11 @@ d.tris.textContent=String(triangles);
 d.car.textContent=lastCar.x.toFixed(1)+", "+lastCar.y.toFixed(1)+", "+lastCar.z.toFixed(1);
 d.cam.textContent=Math.round(yaw*57.2958)+"\u00b0 / "+Math.round(pitch*57.2958)+"\u00b0";
 d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";
-d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");
+d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");d.model.textContent=window.__ptTrackModel?window.__ptTrackModel.gates+" "+tr("gates")+" \u00b7 "+window.__ptTrackModel.corners+" "+tr("corners"):tr("none");
 }
 function buildDebugTab(pane){
 debugEls={};
-const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["keys","Inputs"],["stall","Stall trace"]];
+const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"]];
 for(const pair of rows){const row=el("div","pt-row");row.appendChild(el("span","pt-label",pair[1]));const v=el("span","pt-meta","\u2014");debugEls[pair[0]]=v;row.appendChild(v);pane.appendChild(row)}
 const copy=el("button","pt-wide","Copy diagnostics");copy.type="button";
 copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,panel:window.__ptCamPatch,ua:navigator.userAgent};
@@ -867,7 +868,8 @@ const text=await trackTextFor(trackId);
 const parsed=n(9117).A.fromExportString(text),track=parsed&&parsed.trackData;
 if(!track)throw new Error("could not parse track");
 const mv=n(6421).A.createMountainVertices(track.getBounds());
-return simTrackCache[trackId]={save:track.toSaveString(),mv:mv}}
+const gates=trackGates(track);
+return simTrackCache[trackId]={save:track.toSaveString(),mv:mv,gates:gates}}
 async function postVerify(trackId,recording,targetFrames,carId,worker){
 const td=await simTrack(trackId);
 const w=worker||await verifyWorker();if(!w||"function"!=typeof w.postMessage)throw new Error("simulation worker not ready");
@@ -914,11 +916,64 @@ Object.assign(DE,{"2.":"2.","Copy tools unlocked.":"Kopier-Werkzeuge freigeschal
 // search, so it learns this track and this run while the search goes. It also proposes moves the
 // one-toggle-at-a-time search never makes: a whole group of one key's toggles moved together, or
 // a single toggle reversed.
-const AI_IN=18,AI_HID=12;
+// 18 move features, then 8 that describe the track under the move and the keys held there.
+const AI_IN=26,AI_HID=12;
 // The offsets the AI may shift a move by. A bandit over these ranges decides which sizes are
 // worth trying and a fresh offset is drawn inside the chosen range, so a shift is 1, 3, 7, 13,
 // 47 ... whatever the search has found pays, instead of a fixed 1/5/25/100 ms ladder.
 const AI_MAGS=[[1,3],[4,8],[9,16],[17,32],[33,64],[65,128],[129,320]];
+// What the AI knows about the track. The game's own part list carries the checkpoint gates in lap
+// order, so once the track the search simulates on has been parsed the network can be told where a
+// move happens: how far round the lap it is, which way the track runs there, how sharp the corner
+// ahead is and how much of this checkpoint segment is left. A move also gets the keys held at its
+// frame - the Debug tab's Inputs line - so the net can tell braking from steering. Without a
+// parsed track the track features stay 0 and the AI ranks exactly as before.
+function trackGates(td){
+const out=[];
+if(!td||"function"!=typeof td.forEachPart)return out;
+try{td.forEachPart((function(x,y,z,idx,rot,axis,color,order){null==order||out.push({order:Number(order),x:Number(x),z:Number(z)})}))}catch(e){return []}
+out.sort((function(a,b){return a.order-b.order}));
+return out}
+function trackModel(gates){
+const pts=[];
+for(const g of gates||[])if(g&&isFinite(g.x)&&isFinite(g.z))pts.push([+g.x,+g.z]);
+if(pts.length<2)return null;
+const segs=[];
+let total=0;
+for(let i=0;i<pts.length;i++){
+const a=pts[i],b=pts[(i+1)%pts.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.sqrt(dx*dx+dz*dz);
+segs.push({len:len,dx:len?dx/len:0,dz:len?dz/len:0,at:total}),total+=len}
+if(!(total>0))return null;
+let corners=0;
+for(let i=0;i<segs.length;i++){
+const s=segs[i],n=segs[(i+1)%segs.length],cross=s.dx*n.dz-s.dz*n.dx,dot=s.dx*n.dx+s.dz*n.dz;
+s.turn=Math.atan2(cross,dot),Math.abs(s.turn)>Math.PI/6&&corners++}
+return {segs:segs,total:total,corners:corners,gates:pts.length}}
+// Where a frame sits on that lap: the measured checkpoint frames say which gate segment the car is
+// in, and the frame's share of that segment says how far into it - the same place and heading the
+// Debug tab prints for the car, without another simulation.
+function trackAt(model,cps,frame){
+if(!model||!cps||!cps.length)return null;
+const segs=model.segs,n=segs.length,f=Math.max(0,+frame||0);
+let idx=n-1,f0=+cps[cps.length-1].frame||0,f1=0;
+for(let i=0;i<cps.length;i++){
+if(f<=+cps[i].frame){idx=Math.max(0,i-1),f0=idx?+cps[idx].frame||0:0,f1=+cps[i].frame||0;break}}
+const seg=segs[idx]||segs[0];
+if(!seg)return null;
+const t=Math.min(1,Math.max(0,(f-f0)/Math.max(1,f1-f0)));
+return {progress:Math.min(1,(seg.at+t*seg.len)/model.total),corner:Math.max(-1,Math.min(1,(seg.turn||0)/(Math.PI/2))),dx:seg.dx,dz:seg.dz,left:Math.max(0,1-t)}}
+function heldTable(ev){
+const table=Object.create(null);
+for(const e of ev)(table[e.k]=table[e.k]||[]).push([e.f,!!e.on]);
+const keys=Object.keys(table);
+for(const k of keys)table[k].sort((function(a,b){return a[0]-b[0]}));
+return table}
+function heldAt(table,k,f){
+const rows=table&&table[k];
+if(!rows||!rows.length)return !1;
+let lo=0,hi=rows.length;
+while(lo<hi){const mid=(lo+hi)>>1;rows[mid][0]<=f?lo=mid+1:hi=mid}
+return lo?rows[lo-1][1]:!1}
 function aiNet(){
 const rnd=()=>(Math.random()*2-1)*.3;
 const n={w1:new Float32Array(AI_IN*AI_HID),b1:new Float32Array(AI_HID),w2:new Float32Array(AI_HID),b2:0,
@@ -978,6 +1033,14 @@ x[15]=1;
 // A toggle that is added or deleted changes the list of moves itself, so it gets its own flags.
 x[16]=3===p.kind?1:0;
 x[17]=4===p.kind?1:0;
+// Where on the track the move sits, from the gates the parsed track carries.
+const place=trackAt(token&&token.trackModel,token&&token.cp,p.meanF);
+if(place){x[18]=place.progress,x[19]=place.corner,x[20]=place.dx,x[21]=place.dz,x[22]=place.left}
+// The keys held at that frame, exactly like the Debug tab's Inputs line and "held" count.
+const held=token&&token.aiHeld,up=heldAt(held,"up",p.meanF),down=heldAt(held,"down",p.meanF),right=heldAt(held,"right",p.meanF),left=heldAt(held,"left",p.meanF);
+x[23]=up&&!down?1:down&&!up?-1:0;
+x[24]=(right?1:0)-(left?1:0);
+x[25]=((up?1:0)+(down?1:0)+(right?1:0)+(left?1:0))/4;
 return x}
 // The outcome in frames, normalised so the size of a step does not decide its target: a 1 ms move
 // that saves 4 frames and a 100 ms move that saves 40 score the same. A move that is slower,
@@ -1109,6 +1172,9 @@ onStep&&onStep(token,null);
 workers=await simWorkers();
 if(!workers.length)throw new Error(tr("No simulation worker yet \u2014 start a race once, then the game has a physics worker."));
 const pair=workers.length>1?workers:[workers[0],workers[0]];
+// The AI reads the track once per search, from the file the simulations already run on.
+try{token.trackModel=trackModel((await simTrack(trackId)).gates)}catch(e){token.trackModel=null}
+if(token.trackModel)window.__ptTrackModel={trackId:trackId,gates:token.trackModel.gates,len:Math.round(token.trackModel.total),corners:token.trackModel.corners};
 const first=await measureEvents(trackId,ev,Math.max(2,token.best+2),workers[0]);
 recordSims(token,1);
 if(!first.fin)throw new Error(tr("This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again."));
@@ -1216,6 +1282,8 @@ let used=0,quiet=0;
 const tried=Object.create(null);
 for(let round=0;round<40&&used<budget;round++){
 if(token.stop||token.skip)return;
+// Which keys are held where, for every candidate of this round.
+token.aiHeld=heldTable(ev);
 const cap=Math.min(18,budget-used);
 if(cap<=0)break;
 const mag=drawMag();

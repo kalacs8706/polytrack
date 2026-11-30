@@ -40,6 +40,7 @@ cannot use past two workers - is running many worlds in parallel.
 
 import argparse
 import base64
+import bisect
 import json
 import math
 import os
@@ -58,7 +59,7 @@ MOVE_KEYS = ["up", "right", "down", "left", "reset"]
 # of it cannot come out faster than the run.
 TIME_MARGIN = 1
 OPT_STEPS = [1, 2, 5, 10, 25, 50, 100]
-AI_IN, AI_HID = 18, 12
+AI_IN, AI_HID = 26, 12  # 18 move features, then 8 that describe the track and the keys held
 AI_MAGS = [[1, 3], [4, 8], [9, 16], [17, 32], [33, 64], [65, 128], [129, 320]]
 AI_BUDGET = 300
 ALGO_HANDOVER_SIMS = 200
@@ -408,6 +409,16 @@ class Pool:
     def verify(self, track_id, recording, target):
         return self._one(track_id, recording, target)
 
+    def track(self, track_id):
+        """The track's checkpoint gates, in lap order, read from the track file the pack carries."""
+        with self._pick:
+            host = self.hosts[self._next % len(self.hosts)]
+            self._next += 1
+        reply = host.call({"cmd": "trackinfo", "trackId": track_id})
+        if not reply.get("ok"):
+            raise PhysicsError(reply.get("error") or "the track could not be read")
+        return reply
+
 
 # ---------------------------------------------------------------------------------------------
 # The search: the mod's own AI pass and algorithm, with the checkpoint staging of TAS mode
@@ -514,6 +525,87 @@ class Net:
             self.sgd(bx, by, None)
 
 
+def track_model(gates):
+    """The track's checkpoint gates, in lap order, as a ring a frame can be placed on.
+
+    The host reads them out of the track file the pack carries, so the ring is the track the
+    simulations really run on: each segment between two gates gets its length, its direction and
+    the signed turn the track makes through it. `corners` counts the segments sharper than 30
+    degrees for the panel. Without gates there is no ring and the track features stay 0.
+    """
+    pts = []
+    for gate in gates or []:
+        try:
+            pts.append((float(gate["x"]), float(gate["z"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if len(pts) < 2:
+        return None
+    segs, total = [], 0.0
+    for i, (x0, z0) in enumerate(pts):
+        x1, z1 = pts[(i + 1) % len(pts)]
+        dx, dz = x1 - x0, z1 - z0
+        length = math.hypot(dx, dz)
+        segs.append({"len": length, "dx": dx / length if length else 0.0,
+                     "dz": dz / length if length else 0.0, "at": total})
+        total += length
+    if total <= 0:
+        return None
+    corners = 0
+    for i, seg in enumerate(segs):
+        nxt = segs[(i + 1) % len(segs)]
+        cross = seg["dx"] * nxt["dz"] - seg["dz"] * nxt["dx"]
+        dot = seg["dx"] * nxt["dx"] + seg["dz"] * nxt["dz"]
+        seg["turn"] = math.atan2(cross, dot)
+        if abs(seg["turn"]) > math.pi / 6:
+            corners += 1
+    return {"segs": segs, "total": total, "corners": corners, "gates": len(pts)}
+
+
+def track_at(model, cps, frame):
+    """Where a frame sits on the gate ring: lap progress, track heading there, the signed corner
+    ahead and how much of the segment is left. The checkpoint frames the search measured say which
+    segment the car is in, so no extra simulation is needed for this."""
+    if not model or not cps:
+        return None
+    segs = model["segs"]
+    n = len(segs)
+    f = max(0, int(frame or 0))
+    idx, f0 = n - 1, int(cps[-1].get("frame") or 0)
+    f1 = 0
+    for i, cp in enumerate(cps):
+        if f <= int(cp.get("frame") or 0):
+            idx = max(0, i - 1)
+            f0 = int(cps[idx].get("frame") or 0) if idx else 0
+            f1 = int(cp.get("frame") or 0)
+            break
+    seg = segs[idx] if idx < n else segs[0]
+    t = min(1.0, max(0.0, (f - f0) / float(max(1, f1 - f0))))
+    return {
+        "progress": min(1.0, (seg["at"] + t * seg["len"]) / model["total"]),
+        "corner": max(-1.0, min(1.0, seg.get("turn", 0.0) / (math.pi / 2))),
+        "dx": seg["dx"], "dz": seg["dz"], "left": max(0.0, 1.0 - t),
+    }
+
+
+def held_table(events):
+    """Per key, the frames its toggles flip on, so a frame's held keys are a lookup."""
+    table = {}
+    for e in events:
+        table.setdefault(e["k"], []).append((e["f"], bool(e["on"])))
+    for rows in table.values():
+        rows.sort()
+    return table
+
+
+def held_at(table, key, frame):
+    rows = table.get(key) if table else None
+    if not rows:
+        return False
+    i = bisect.bisect_right(rows, (frame, True))
+    return rows[i - 1][1] if i else False
+
+
 def ai_features(p, stage, search):
     x = [0.0] * AI_IN
     k = MOVE_KEYS.index(p["key"]) if p["key"] in MOVE_KEYS else -1
@@ -532,6 +624,23 @@ def ai_features(p, stage, search):
     x[15] = 1.0
     x[16] = 1.0 if p["kind"] == 3 else 0.0
     x[17] = 1.0 if p["kind"] == 4 else 0.0
+    # Where on the track the move sits, from the gate ring the host read out of the track file.
+    place = track_at(search.track, search.cps, p["meanF"])
+    if place:
+        x[18] = place["progress"]
+        x[19] = place["corner"]
+        x[20] = place["dx"]
+        x[21] = place["dz"]
+        x[22] = place["left"]
+    # The keys held at that frame: the Debug tab's Inputs line, as throttle, steering and a count.
+    held = search.held
+    up = held_at(held, "up", p["meanF"])
+    down = held_at(held, "down", p["meanF"])
+    right = held_at(held, "right", p["meanF"])
+    left = held_at(held, "left", p["meanF"])
+    x[23] = 1.0 if up and not down else (-1.0 if down and not up else 0.0)
+    x[24] = (1.0 if right else 0.0) - (1.0 if left else 0.0)
+    x[25] = (int(up) + int(down) + int(right) + int(left)) / 4.0
     return x
 
 
@@ -628,7 +737,7 @@ def ai_props(events, delta, stage):
 
 
 class Search:
-    def __init__(self, pool, track_id, events, frames, mode="ai", tas=True, goal=0):
+    def __init__(self, pool, track_id, events, frames, mode="ai", tas=True, goal=0, gates=None):
         self.pool = pool
         self.track_id = track_id
         self.events = [dict(e) for e in events]
@@ -640,6 +749,8 @@ class Search:
         self.cps = []
         self.open = False
         self.ai = Net()
+        self.track = track_model(gates)
+        self.held = {}
         self.ai_on = mode != "algo"
         self.algo_sims = 0
         self.tried = 0
@@ -812,6 +923,8 @@ class Search:
             return out
 
         for _round in range(40):
+            # Which keys are held where, for every candidate of this round.
+            self.held = held_table(self.events)
             if used >= budget:
                 break
             cap = min(18, budget - used)
@@ -882,6 +995,9 @@ class Search:
         if self.debug:
             print("   [debug] opening run: %r, worker checkpoints %r" % (first, first["raw"]), flush=True)
         self._say("start")
+        if self.debug:
+            print(("   [debug] track model: %d gates, %d corners" % (self.track["gates"], self.track["corners"]))
+                  if self.track else "   [debug] track model: none", flush=True)
         index = 1
         guard = 0
         empty = 0
@@ -1084,8 +1200,13 @@ def main(argv=None):
 
     try:
         events = decode_events(run["recording"])
+        try:
+            gates = pool.track(run["trackId"]).get("gates") or []
+        except PhysicsError as exc:
+            print("  (no track model: %s - the AI ranks without it)" % exc, flush=True)
+            gates = []
         search = Search(pool, run["trackId"], events, int(run.get("frames") or 1),
-                        mode=mode, tas=(method == "tas"), goal=goal)
+                        mode=mode, tas=(method == "tas"), goal=goal, gates=gates)
         search.speed = speed
         search.grip = run.get("cheatGrip")
         search.debug = bool(args.debug)

@@ -446,6 +446,23 @@ async function handle(msg) {
     if (!tracks.size && msg.requireTrack !== false) throw new Error("pack has no track data");
     return { ok: true, tracks: ids, parts: worldReady };
   }
+  if (msg.cmd === "trackinfo") {
+    // The checkpoint gates in lap order, read from the track file the pack carries: the game's
+    // part list keeps each gate's placement, and its checkpointOrder is the order the car meets
+    // them in. The optimizer's network uses the gate ring as the track's shape.
+    if (!(await wasmReady())) throw new Error("physics wasm did not compile");
+    const entry = tracks.get(msg.trackId) || (msg.trackSave ? { save: msg.trackSave } : null);
+    if (!entry) throw new Error("unknown track " + msg.trackId);
+    const td = TrackData.fromSaveString(entry.save);
+    if (!td || typeof td.forEachPart !== "function") throw new Error("track did not parse");
+    const gates = [];
+    td.forEachPart((x, y, z, index, rotation, axis, color, order) => {
+      if (order === null || order === undefined) return;
+      gates.push({ order: Number(order), x: Number(x), y: Number(y), z: Number(z) });
+    });
+    gates.sort((a, b) => a.order - b.order);
+    return { ok: true, gates };
+  }
   if (msg.cmd === "track") {
     if (!(await wasmReady())) throw new Error("physics wasm did not compile");
     const t = TrackData.fromExportString(msg.export);
