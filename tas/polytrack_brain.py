@@ -250,17 +250,19 @@ def progress_of(result):
     return min(1.0, (max(reached) if reached else 0) / 8.0)
 
 
-def score_of(result, cap):
+def score_of(result):
     """Lower is better: a finish time, otherwise how far around the lap the run got.
 
     Progress, not survival. The old score paid a run for lasting longer and only paid it for a
     checkpoint every 100,000 frames, so circling near the start line for the whole cap scored
-    better than driving a real corner and crashing, and the search learned to circle.
+    better than driving a real corner and crashing, and the search learned to circle. The frame
+    tiebreak is fixed at 120,000 rather than the run cap, because the cap is raised mid-session
+    when nothing can finish and scores already recorded must stay comparable.
     """
     if result.get("finished"):
-        return float(result.get("frames") or cap)
+        return float(max(1, int(result.get("frames") or 0)))
     return (2_000_000.0 - 1_000_000.0 * progress_of(result)
-            - min(int(result.get("frames") or 0), cap) / 1000.0)
+            - min(int(result.get("frames") or 0), 120_000) / 1000.0)
 
 
 def events_from_controls(controls):
@@ -393,7 +395,7 @@ def generation(pool, brain, cap, pairs, sigma, rate, gates=None):
         candidates.append([w - sigma * e for w, e in zip(center, seed)])
     policies = [{"in": brain.inputs, "hid": brain.hidden, "w": weights} for weights in candidates]
     results = drive_many(pool, brain.track_id, policies, cap, gates)
-    scores = [score_of(result, cap) for result in results]
+    scores = [score_of(result) for result in results]
     laps = [progress_of(result) for result in results]
 
     best_index = min(range(len(candidates)), key=lambda i: scores[i])
@@ -513,7 +515,8 @@ def main(argv=None):
     parser.add_argument("--epochs", type=int, default=3, help="behaviour-cloning passes (3)")
     parser.add_argument("--stride", type=int, default=2, help="learn from every Nth frame (2)")
     parser.add_argument("--cap", type=int, default=0,
-                        help="give up after this many frames (default: 2x the seed run)")
+                        help="give up after this many frames (default: 2x the seed run; raised "
+                             "automatically while nothing can reach the finish)")
     parser.add_argument("--workers", type=int, default=0, help="physics processes (default: CPU cores)")
     parser.add_argument("--speed", type=float, help="car speed the runs were driven with")
     parser.add_argument("--node", default="node", help="the node binary that runs the physics host")
@@ -581,6 +584,9 @@ def main(argv=None):
     if not cap:
         base = int(seeds[0].get("frames") or 0) if seeds else (brain.best_ms if brain else 0)
         cap = max(30000, int(base * 2) if base else 120000)
+    # A brain that reaches the last gate and still never crosses the line is being cut off, not
+    # losing: the cap grows by half each time that happens, up to four times where it started.
+    cap_max = max(cap, min(400000, int(cap * 4)))
 
     print("PolyTrack brain: %s  %d worker%s  cap %s" % (
         track_id[:8], workers, "" if workers == 1 else "s", tas.fmt_time(cap)), flush=True)
@@ -681,11 +687,12 @@ def main(argv=None):
                      "driving a run")
         brain.runs += 1
         print("start  %s" % describe(base), flush=True)
-        note(base, brain.weights, score_of(base, cap))
+        note(base, brain.weights, score_of(base))
         if not base.get("finished") and progress_of(base) <= 0.0:
             print("  the cloned network is not driving yet - later generations can still find it;"
                   " more generations and a clean seed run help", flush=True)
 
+        stalled = 0
         for index in range(max(0, int(args.generations))):
             # Shrink the noise as the search settles, so a late generation refines the best
             # network instead of throwing it away on another wide jump.
@@ -698,6 +705,17 @@ def main(argv=None):
                 print("  best candidate %s" % describe(step["best"]), flush=True)
             if note(step["best"], step["best_weights"], step["best_score"]):
                 print("  new best run %s" % tas.fmt_time(best_frames), flush=True)
+            # A lap that is all the way round but never over the line has nothing left to win:
+            # every crasher scores the same, so "no gain" forever is the cap talking, not the
+            # network. Give the runs more frames to cross it in.
+            stalled = 0 if (best_frames or step["improved"]
+                            or best_progress < 0.995) else stalled + 1
+            if stalled >= 8 and cap < cap_max:
+                cap = min(cap_max, int(cap * 1.5))
+                stalled = 0
+                print("  %d generations finished nothing at lap %d%%: raising the cap to %s so a "
+                      "run can cross the line" % (8, round(100 * best_progress),
+                                                  tas.fmt_time(cap)), flush=True)
             store(brain, best_frames, best_recording, best_weights, args)
             print("gen %d/%d  %s  batch lap %d%%  %s  runs %d  %.0fs" % (
                 index + 1, args.generations, best_text(), round(100 * step["mean_lap"]),
