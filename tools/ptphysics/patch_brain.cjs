@@ -30,22 +30,43 @@ function brainIife() {
     "var fl=h[at+11],po=at+14+(2&fl?3:0);",
     "g.__ptStates[car.id]={frame:h[at+4]|h[at+5]<<8|h[at+6]<<16,speed:dv.getFloat32(at+7,true),flags:fl,finished:!!(2&fl),cp:h[at+12]|h[at+13]<<8,x:dv.getFloat32(po,true),y:dv.getFloat32(po+4,true),z:dv.getFloat32(po+8,true),qx:dv.getFloat32(po+12,true),qy:dv.getFloat32(po+16,true),qz:dv.getFloat32(po+20,true),qw:dv.getFloat32(po+24,true)};",
     "}catch(e){}};",
-    "g.__ptBrainSet=function(b){brain=b&&b.w&&b.w.length?b:null;prev={};try{postMessage({ptBrainReady:!!brain})}catch(e){}};",
+    "g.__ptBrainSet=function(b){brain=b&&b.w&&b.w.length?b:null;prev={};g.__ptBrainLast=null;try{postMessage({ptBrainReady:!!brain})}catch(e){}};",
     "g.__ptBrainCtl=function(frame,car){",
     "if(!brain||!car)return null;",
     "var s=g.__ptStates[car.id];if(!s||s.finished)return null;",
     "var p=prev[car.id],bits=p?p.bits:0;",
     "var out=policyForward(brain,featuresOf(s,p?p.state:null,bits));",
-    "prev[car.id]={state:s,bits:out};",
+    "prev[car.id]={state:s,bits:out};g.__ptBrainLast={frame:s.frame,speed:s.speed,keys:out,finished:!!s.finished};",
     "return {up:!!(1&out),right:!!(2&out),down:!!(4&out),left:!!(8&out),reset:!1};",
     "};",
     "})();",
   ].join("");
 }
 
+// The page can ask what the network is pressing right now, so the mod can tell an armed car that
+// is silent apart from a race that has not started. Kept separate from the rest so an already
+// patched worker picks it up too.
+function patchStatus(w, report) {
+  if (w.includes("__ptBrainLast")) return w;
+  const saved = "prev[car.id]={state:s,bits:out};";
+  const reset = "g.__ptBrainSet=function(b){brain=b&&b.w&&b.w.length?b:null;prev={};";
+  const hook = "switch(r.messageType){";
+  if (!w.includes(saved) || !w.includes(reset) || !w.includes(hook)) {
+    throw new Error("brain: status anchors missing");
+  }
+  w = w.replace(saved, saved + "g.__ptBrainLast={frame:s.frame,speed:s.speed,keys:out,finished:!!s.finished};");
+  w = w.replace(reset, reset + "g.__ptBrainLast=null;");
+  w = w.replace(hook, "if(r&&void 0!==r.ptBrainAsk){try{postMessage({ptBrainNow:self.__ptBrainLast||null})}catch(_b){}return}" + hook);
+  report.push("brain status reply");
+  return w;
+}
+
 function patchWorker(w) {
-  if (w.includes("g.__ptBrainSetup=1")) return { text: w, report: "brain hook already present" };
   const report = [];
+  if (w.includes("g.__ptBrainSetup=1")) {
+    report.push("brain hook already present");
+    return { text: patchStatus(w, report), report: report.join(", ") };
+  }
   w = brainIife() + w;
   report.push("brain inlined");
 
@@ -77,7 +98,7 @@ function patchWorker(w) {
     "if(r&&void 0!==r.ptBrain){try{self.__ptBrainSet(r.ptBrain)}catch(_b){}return}" + hook);
   report.push("message port hooked");
 
-  return { text: w, report: report.join(", ") };
+  return { text: patchStatus(w, report), report: report.join(", ") };
 }
 
 module.exports = { patchWorker };
