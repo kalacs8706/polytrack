@@ -419,15 +419,55 @@ def load_local(path):
 
 
 def save_local(path, brain):
+    """Write the brain atomically: a temp file beside it, then a rename.
+
+    Ctrl+C lands in the middle of whatever is running, so the file left behind has to be
+    either the previous checkpoint or the new one - never a half-written JSON file.
+    """
+    temp = None
     try:
         directory = os.path.dirname(os.path.abspath(path))
         if directory and not os.path.isdir(directory):
             os.makedirs(directory, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(brain.to_json(), handle, separators=(",", ":"))
+        text = json.dumps(brain.to_json(), separators=(",", ":"))
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
         return True
     except OSError:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
         return False
+
+
+def checkpoint(brain, best_frames, best_recording, best_weights):
+    """The brain as it should be stored: the best weights and run found so far."""
+    copy = brain.copy()
+    if best_weights:
+        copy.weights = list(best_weights)
+    copy.best_ms = best_frames
+    copy.best_recording = best_recording
+    return copy
+
+
+def store(brain, best_frames, best_recording, best_weights, args):
+    """Save a checkpoint locally and online. Used by the loop and by Ctrl+C."""
+    if brain is None:
+        return None
+    copy = checkpoint(brain, best_frames, best_recording, best_weights)
+    save_local(args.state, copy)
+    if not args.offline:
+        try:
+            push_online(args.brain_url, copy, args.brain_key)
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            print("  (could not store the brain online: %s)" % exc, flush=True)
+    return copy
 
 
 def main(argv=None):
@@ -599,14 +639,6 @@ def main(argv=None):
                   " more generations and a clean seed run help", flush=True)
         remember(base)
 
-        def snapshot():
-            copy = brain.copy()
-            if best_weights:
-                copy.weights = list(best_weights)
-            copy.best_ms = best_frames
-            copy.best_recording = best_recording
-            return copy
-
         for index in range(max(0, int(args.generations))):
             step = generation(pool, brain, cap, args.pairs, args.sigma, args.rate)
             brain.runs += 1 + 2 * max(1, int(args.pairs))
@@ -615,12 +647,7 @@ def main(argv=None):
                 print("  best candidate %s" % describe(step["best"]), flush=True)
             if remember(step["best"], step["best_weights"]):
                 print("  new best %s" % tas.fmt_time(best_frames), flush=True)
-            save_local(args.state, snapshot())
-            if not args.offline:
-                try:
-                    push_online(args.brain_url, snapshot(), args.brain_key)
-                except (urllib.error.URLError, OSError, ValueError) as exc:
-                    print("  (could not store the brain online: %s)" % exc, flush=True)
+            store(brain, best_frames, best_recording, best_weights, args)
             print("gen %d/%d  best %s  batch mean %s  runs %d  %.0fs" % (
                 index + 1, args.generations, tas.fmt_time(best_frames) if best_frames else "-",
                 tas.fmt_time(int(step["mean"])) if step["mean"] < 2_000_000 else "crash",
@@ -630,18 +657,23 @@ def main(argv=None):
             brain.weights = list(best_weights)
         brain.best_ms = best_frames
         brain.best_recording = best_recording
-        save_local(args.state, snapshot())
-        if not args.offline:
-            try:
-                push_online(args.brain_url, snapshot(), args.brain_key)
-            except (urllib.error.URLError, OSError, ValueError) as exc:
-                print("  (could not store the brain online: %s)" % exc, flush=True)
+        store(brain, best_frames, best_recording, best_weights, args)
     except tas.PhysicsError as exc:
         raise SystemExit("physics: " + str(exc))
     except BrainError as exc:
         raise SystemExit("physics: " + str(exc))
     except KeyboardInterrupt:
-        raise SystemExit("\nstopped")
+        # Stopping is not losing: the brain is checkpointed the moment the interrupt lands,
+        # not only after a generation finishes. Press Ctrl+C once and let it write.
+        print("", flush=True)
+        if brain is not None:
+            store(brain, best_frames, best_recording, best_weights, args)
+            print("stopped - %d runs kept in %s%s" % (
+                brain.runs, args.state,
+                "" if args.offline else " and in the brain store"), flush=True)
+        else:
+            print("stopped - nothing was trained yet, so there is nothing to save", flush=True)
+        raise SystemExit(1)
     finally:
         try:
             pool.close()
