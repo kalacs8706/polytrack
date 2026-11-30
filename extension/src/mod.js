@@ -509,7 +509,7 @@ function setCopySrc(v){copySrc="official"===v?"official":"mine";try{localStorage
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
 Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
-Object.assign(DE,{"Brain":"KI-Fahrer","Brain store":"KI-Speicher","Drive":"Fahren","runs":"Fahrten","no brain stored for this track":"für diese Strecke ist noch kein KI-Fahrer gespeichert","Fetching the brain\u2026":"KI-Fahrer wird geladen\u2026","Could not reach the brain store: ":"KI-Speicher nicht erreichbar: ","Brain driving":"KI-Fahrer fährt","Brain armed \u2014 start the race on this track and the network drives your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann fährt das Netz dein Auto","The brain was trained at a different car speed \u2014 set Cheats to that speed first.":"Der KI-Fahrer wurde mit anderem Tempo trainiert \u2014 setze die Cheats zuerst auf dieses Tempo.","This brain belongs to another track.":"Dieser KI-Fahrer gehört zu einer anderen Strecke.","Open the track you want to drive first.":"Öffne zuerst die Strecke, die du fahren willst.","no finished run yet":"noch keine Fahrt im Ziel"});
+Object.assign(DE,{"Brain":"KI-Fahrer","Brain store":"KI-Speicher","Drive":"Fahren","runs":"Fahrten","no brain stored for this track":"für diese Strecke ist noch kein KI-Fahrer gespeichert","Fetching the brain\u2026":"KI-Fahrer wird geladen\u2026","Could not reach the brain store: ":"KI-Speicher nicht erreichbar: ","Brain driving":"KI-Fahrer fährt","Brain armed \u2014 start the race on this track and the network drives your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann fährt das Netz dein Auto","The brain was trained at a different car speed \u2014 set Cheats to that speed first.":"Der KI-Fahrer wurde mit anderem Tempo trainiert \u2014 setze die Cheats zuerst auf dieses Tempo.","This brain belongs to another track.":"Dieser KI-Fahrer gehört zu einer anderen Strecke.","Open the track you want to drive first.":"Öffne zuerst die Strecke, die du fahren willst.","no finished run yet":"noch keine Fahrt im Ziel","worker: live":"Worker: aktiv","worker: no network":"Worker: kein Netz","worker: no reply":"Worker: keine Antwort","no keys":"keine Tasten","no keys yet":"noch keine Tasten"});
 
 // Stamp the settings a run was driven with into its leaderboard submission, so the
 // server (and everyone reading the board) can see it was driven with speed/grip changes.
@@ -1615,12 +1615,27 @@ let c=document.getElementById("pt-brain");
 if(!c){c=document.createElement("div");c.id="pt-brain";c.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:52px;z-index:2147483646;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:6px;background:rgba(46,17,82,.94);color:#fff;font:13px/1.4 inherit;box-shadow:0 6px 18px rgba(0,0,0,.45);max-width:min(92vw,560px)";document.body.appendChild(c)}
 c.textContent="";
 const t=document.createElement("span");t.textContent=note;c.appendChild(t);
+const live=document.createElement("span");live.id="pt-brain-live";live.style.cssText="opacity:.8;white-space:nowrap";c.appendChild(live);
 const b=document.createElement("button");b.type="button";b.textContent=tr("Stop");
 b.style.cssText="padding:2px 8px;border:0;border-radius:3px;background:rgba(255,255,255,.16);color:#fff;font:inherit;cursor:pointer;white-space:nowrap";
 b.addEventListener("click",(e=>{e.preventDefault();brainOff()}));c.appendChild(b);
 }
+let brainTimer=0;
+function brainTimerOff(){if(brainTimer){clearInterval(brainTimer);brainTimer=0}}
+// What the worker is actually pressing, read straight out of the key messages it posts. The track
+// cannot tell "armed and driving" apart from "armed and pressing nothing", and that difference
+// is the whole question when Drive seems to do nothing: a network that outputs all zeros sits on
+// the start line forever, and a race that never started posts no keys at all.
+function brainLive(){
+const node=document.getElementById("pt-brain-live");if(!node)return;
+const q=window.__ptCtlQ||[],from=window.__ptBrainCtlMark||0;
+const last=q.length>from?q[q.length-1]:null,bits=last?Number(last[1])|0:0;
+const keys=["up","right","down","left"].filter(((k,i)=>bits&(1<<i)));
+const ack=window.__ptBrainAck===!0?tr("worker: live"):window.__ptBrainAck===!1?tr("worker: no network"):tr("worker: no reply");
+node.textContent=ack+" \u00b7 "+(last?"frame "+last[0]+" \u00b7 "+(keys.length?keys.join("+"):tr("no keys")):tr("no keys yet"));
+}
 function brainOff(){
-window.__ptBrainOn=!1;window.__ptBrainPending=null;
+window.__ptBrainOn=!1;window.__ptBrainPending=null;brainTimerOff();
 try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:null})}catch(e){}
 const c=document.getElementById("pt-brain");if(c)c.remove();
 }
@@ -1630,10 +1645,12 @@ window.__ptBrainPending={in:brain.inputs|0,hid:brain.hidden|0,w:brain.weights};
 // One driver at a time: the worker asks the brain first, but a leftover recording would take
 // over again the moment the brain is stopped.
 try{autoOff()}catch(e){}
+window.__ptBrainAck=null;window.__ptBrainCtlMark=(window.__ptCtlQ||[]).length;
 try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:window.__ptBrainPending})}catch(e){}
 brainChip(tr("Brain driving")+" \u2014 "+tr("Brain armed \u2014 start the race on this track and the network drives your car"));
+brainTimerOff();brainLive();brainTimer=setInterval(brainLive,250);
 }
-window.__ptBrainReady=function(ok){try{console.log("[pt brain] worker has the network:",!!ok)}catch(e){}};
+window.__ptBrainReady=function(ok){window.__ptBrainAck=!!ok;try{console.log("[pt brain] worker has the network:",!!ok)}catch(e){}try{brainLive()}catch(e){}};
 function brainInfo(meta){
 const b=meta.brain||{},best=meta.bestMs||b.bestMs||0;
 return (meta.runs||b.runs||0)+" "+tr("runs")+" \u00b7 "+(best?tr("best")+" "+fmtTime(best):tr("no finished run yet"))+(b.hidden?" \u00b7 "+b.hidden+" hidden":"");
