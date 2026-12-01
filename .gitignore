@@ -24,6 +24,16 @@
 # scratch
 node_modules/
 *.log
+
+# desktop and Android packaging: the copies and build output are made by CI
+/desktop/app/
+/desktop/dist/
+/release/
+/android-app/www/
+/android-app/android/
+PolyTrack-windows.zip
+PolyTrack-linux.tar.gz
+PolyTrack-android.apk
 admin-password.txt
 admin-password-lite.txt
 

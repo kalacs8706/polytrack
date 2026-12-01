@@ -1,0 +1,143 @@
+name: App builds
+
+# Packages the game's static build (web/) as a Windows app, a Linux app and an Android app.
+# The game's own source is not in this repo, so nothing is compiled here: the build in web/ is
+# wrapped and shipped. Pushing a tag (v*) or running this by hand puts the results on Releases;
+# a push to main or to a platform branch only builds, so the artifacts are there to download.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Attach the builds to the "desktop-latest" release
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+    branches: [main, windows, linux, android]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ELECTRON_VERSION: "39.1.1"
+
+jobs:
+  windows:
+    name: Windows
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'windows'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect the game build
+        run: node desktop/prepare.cjs
+      - name: Package it with Electron
+        run: npx --yes @electron/packager desktop PolyTrack --platform=win32 --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --out=release --overwrite --asar
+      - name: Zip it
+        run: Compress-Archive -Path release/PolyTrack-win32-x64 -DestinationPath PolyTrack-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polytrack-windows
+          path: PolyTrack-windows.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'linux'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect the game build
+        run: node desktop/prepare.cjs
+      - name: Package it with Electron
+        run: npx --yes @electron/packager desktop PolyTrack --platform=linux --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --out=release --overwrite --asar
+      - name: Keep the executable bit and pack it
+        run: |
+          chmod +x release/PolyTrack-linux-x64/PolyTrack
+          tar -czf PolyTrack-linux.tar.gz -C release PolyTrack-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polytrack-linux
+          path: PolyTrack-linux.tar.gz
+          if-no-files-found: error
+
+  android:
+    name: Android
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'android'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Collect the game build
+        run: |
+          mkdir -p android-app/www
+          cp -r web/. android-app/www/
+          rm -rf android-app/www/electron android-app/www/package.json
+      - name: Install Capacitor
+        working-directory: android-app
+        run: npm install --no-audit --no-fund
+      - name: Generate the Android project
+        working-directory: android-app
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Build the APK
+        working-directory: android-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Name it
+        run: cp android-app/android/app/build/outputs/apk/debug/app-debug.apk PolyTrack-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polytrack-android
+          path: PolyTrack-android.apk
+          if-no-files-found: error
+
+  release:
+    name: Put them on Releases
+    needs: [windows, linux, android]
+    if: |
+      always() &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' && needs.android.result == 'success' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'desktop-latest' }}
+          name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'PolyMod desktop and Android builds' }}
+          files: assets/*
+          body: |
+            Built from `${{ github.sha }}` with the game build in `web/`.
+
+            | File | What to do with it |
+            | --- | --- |
+            | `PolyTrack-windows.zip` | Unpack it and run `PolyTrack.exe`. |
+            | `PolyTrack-linux.tar.gz` | Unpack it and run `./PolyTrack`. |
+            | `PolyTrack-android.apk` | Debug-signed, so sideload it (it is not a Play Store upload). |
+
+            The Windows and Linux builds are not code-signed, so the system will warn about an
+            unknown publisher. If Linux refuses to start with a sandbox error, either run it as
+            `./PolyTrack --no-sandbox` or give the helper its permissions back:
+            `sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`.

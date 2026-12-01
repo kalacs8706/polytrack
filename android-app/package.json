@@ -1,0 +1,13 @@
+{
+  "name": "polytrack-android",
+  "version": "0.6.3",
+  "description": "PolyTrack and PolyMod packaged as an Android app with Capacitor",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/core": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0"
+  }
+}

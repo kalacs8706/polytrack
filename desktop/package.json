@@ -1,0 +1,12 @@
+{
+  "name": "polytrack-desktop",
+  "productName": "PolyTrack",
+  "version": "0.6.3",
+  "description": "PolyTrack and PolyMod packaged as a desktop app",
+  "author": "Kodub",
+  "private": true,
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "39.1.1"
+  }
+}
