@@ -1243,6 +1243,16 @@ token.best=first.frames,token.cp=first.cp,apply();
 onStep&&onStep(token,null);
 // The margin is part of the time that gets submitted, so the goal is checked against it.
 if(token.goal&&token.best+TIME_MARGIN<=token.goal)token.met=!0;
+// A checkpoint stage is scored by its own checkpoint, so a move can win it and then stop the run
+// reaching the finish - and the stage would be thrown away at its boundary. Measuring the whole
+// run after every kept move costs one simulation, but it keeps that from happening: the moves
+// that stop the run finishing are dropped right there, so the stage hands back the last state
+// that both wins the checkpoint and still finishes.
+const stillFinishes=async function(stage){
+const cap=Math.max(30000,Math.round(Math.max(token.best,stage.frame)*4));
+const m=await measureEvents(trackId,ev,cap,workers[0]);
+recordSims(token,1);
+return !!(m&&m.fin)};
 // One stage of the search. It only tries the toggles that sit before the frame it tunes, since
 // a toggle after that point cannot change it.
 const runStage=async function(stage){
@@ -1282,8 +1292,14 @@ let kept=-1;
 for(let j=0;j<results.length;j++)if(results[j]&&results[j]<stage.frame){kept=j;break}
 if(kept<0&&ties)for(let j=0;j<results.length;j++)if(results[j]===stage.frame){kept=j;break}
 if(kept>=0){
-const t=tries[kept],tie=results[kept]===stage.frame;
+const t=tries[kept],tie=results[kept]===stage.frame,wasF=e.f;
 e.f=t.frame;
+// A checkpoint stage keeps only moves the whole run still finishes with (see stillFinishes);
+// the move that breaks the finish is dropped here, not with the whole stage later.
+if(stage.index&&!await stillFinishes(stage)){
+e.f=wasF;
+onStep&&onStep(token,{key:e.k,delta:t.dir*step,cp:stage.index||0,frame:results[kept],revoked:!0,tie:tie});
+continue}
 token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:stage.frame,cp:stage.index||0,tie:tie});
 stage.frame=results[kept],token.stageFrame=stage.frame;
 token.aiHeld=heldTable(ev),aiLiveSet(stage.frame,trackAt(token.trackModel,token.cp,stage.frame),token.aiHeld);
@@ -1373,6 +1389,13 @@ recordSims(token,1);
 ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f),hid);
 if(f&&(f<stage.frame||ties&&f===stage.frame)){
 const prev=stage.frame,tie=f===prev;
+// Same rule as the algorithm pass: a move that wins this checkpoint and then stops the run
+// reaching the finish is undone here instead of taking the whole stage with it.
+if(stage.index&&!await stillFinishes(stage)){
+ev.length=0;
+for(const e of before)ev.push(e);
+onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,cp:stage.index,frame:f,revoked:!0,tie:tie,ai:p.kind});
+continue}
 stage.frame=f,token.stageFrame=f;
 token.aiHeld=heldTable(ev),aiLiveSet(f,trackAt(token.trackModel,token.cp,f),token.aiHeld);
 // The trajectory just changed, so what failed before is no longer a fact about this run.
@@ -1601,6 +1624,7 @@ nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
 pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.")));
 pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
+pane.appendChild(el("div","pt-hint",tr("Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is undone right there, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.")));
 pane.appendChild(el("div","pt-hint",tr("Keep equal times: a change that finishes on exactly the same frame as the run it was tried on is kept instead of undone, so the search can walk sideways at the same time and look for a faster run from there. It simulates more and takes longer.")));
 const paintBest=()=>{
 if(!moveRun){bestEl.textContent=tr("No run loaded \u2014 press Copy in the Copy run tab.");return}
@@ -1628,6 +1652,13 @@ if(step&&step.stageUndone){
 const row=el("div","pt-replay"),top=el("div","pt-rtop"),name=el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tr("undone"));
 name.style.opacity=".55",row.title=tr("The moves this stage kept were undone: the tuned run no longer reaches the finish.");
 top.appendChild(name),step.dropped&&top.appendChild(el("span","pt-rtime","\u2212"+step.dropped)),row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight}
+else if(step&&step.revoked){
+const row=el("div","pt-replay"),top=el("div","pt-rtop");
+const shift=!step.ai||step.ai===0||step.ai===1;
+row.style.opacity=".55",row.title=tr("Won the checkpoint but the run no longer finishes, so the move was undone.");
+top.appendChild(el("span","pt-rname","\u00d7 "+(step.cp?"CP"+step.cp+" ":"")+(step.key||"")+(shift?" "+(step.delta>0?"+":"")+step.delta+" ms":"")));
+top.appendChild(el("span","pt-rtime",fmtTime(step.frame||tk.best)));
+row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight}
 else if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
 const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":step.ai===3?"\u2295 ":step.ai===4?"\u2296 ":"";
@@ -1665,7 +1696,7 @@ if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.track
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
 window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
-Object.assign(DE,{"moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
+Object.assign(DE,{"Won the checkpoint but the run no longer finishes, so the move was undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr \u2014 die Bewegung wurde zur\u00fcckgenommen.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is undone right there, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt sie ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie sofort zur\u00fcckgenommen \u2014 die Etappe gibt den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
 // A run as text: enough to rebuild it here or in another browser, and to submit it again.
 function runToText(){
 if(!moveRun)return"";
