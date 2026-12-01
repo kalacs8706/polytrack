@@ -1223,7 +1223,7 @@ const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
-let lastGood=null,workers=null;
+let lastGood=null,workers=null,stageStates=[];
 const snap=()=>ev.map((x=>({f:x.f,k:x.k,on:!!x.on})));
 const sameMoves=(a,b)=>{if(!b||a.length!==b.length)return!1;for(let i=0;i<a.length;i++){const x=a[i],y=b[i];if(x.f!==y.f||x.k!==y.k||!!x.on!==!!y.on)return!1}return!0};
 const apply=()=>{const f=token.best+TIME_MARGIN;moveRun.frames=f;moveRun.events=snap();lastGood={frames:f,events:snap()},token.applied=token.log.length};
@@ -1252,7 +1252,10 @@ const stillFinishes=async function(stage){
 const cap=Math.max(30000,Math.round(Math.max(token.best,stage.frame)*4));
 const m=await measureEvents(trackId,ev,cap,workers[0]);
 recordSims(token,1);
-return !!(m&&m.fin)};
+// The frame the run finished on, or 0 when it no longer reaches the finish. It is kept with the
+// state the move leaves, so a stage's boundary knows which of its states still finish without
+// measuring them again.
+return m&&m.fin?m.frames:0};
 // One stage of the search. It only tries the toggles that sit before the frame it tunes, since
 // a toggle after that point cannot change it.
 const runStage=async function(stage){
@@ -1296,10 +1299,13 @@ const t=tries[kept],tie=results[kept]===stage.frame,wasF=e.f;
 e.f=t.frame;
 // A checkpoint stage keeps only moves the whole run still finishes with (see stillFinishes);
 // the move that breaks the finish is dropped here, not with the whole stage later.
-if(stage.index&&!await stillFinishes(stage)){
+const fin=stage.index?await stillFinishes(stage):1;
+if(stage.index&&!fin){
 e.f=wasF;
 onStep&&onStep(token,{key:e.k,delta:t.dir*step,cp:stage.index||0,frame:results[kept],revoked:!0,tie:tie});
 continue}
+// The state the move leaves, with the finish its check measured.
+stageStates.push({events:snap(),frames:stage.index?fin:0});
 token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:stage.frame,cp:stage.index||0,tie:tie});
 stage.frame=results[kept],token.stageFrame=stage.frame;
 token.aiHeld=heldTable(ev),aiLiveSet(stage.frame,trackAt(token.trackModel,token.cp,stage.frame),token.aiHeld);
@@ -1398,11 +1404,14 @@ if(f&&(f<stage.frame||ties&&f===stage.frame)){
 const prev=stage.frame,tie=f===prev;
 // Same rule as the algorithm pass: a move that wins this checkpoint and then stops the run
 // reaching the finish is undone here instead of taking the whole stage with it.
-if(stage.index&&!await stillFinishes(stage)){
+const fin=stage.index?await stillFinishes(stage):1;
+if(stage.index&&!fin){
 ev.length=0;
 for(const e of before)ev.push(e);
 onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,cp:stage.index,frame:f,revoked:!0,tie:tie,ai:p.kind});
 continue}
+// The state the move leaves, with the finish its check measured.
+stageStates.push({events:snap(),frames:stage.index?fin:0});
 stage.frame=f,token.stageFrame=f;
 token.aiHeld=heldTable(ev),aiLiveSet(f,trackAt(token.trackModel,token.cp,f),token.aiHeld);
 // The trajectory just changed, so what failed before is no longer a fact about this run.
@@ -1432,6 +1441,9 @@ const target=(tas&&token.cp.length>=next)?token.cp[next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
 // The run this stage starts from, so a stage whose moves break the rest of the run can be undone.
 const before={frames:token.best,events:snap(),cp:token.cp.slice(),open:!!token.open,logLen:token.log.length};
+// The states this stage kept, in order, so a stage whose final measurement fails can be taken
+// back to its last state that still finishes instead of to where it started.
+stageStates=[];
 // Busy is set before the stage is announced, so the panel draws the stage as skippable from
 // its first frame instead of a repaint later.
 token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0},token.busy=!0;
@@ -1458,17 +1470,34 @@ else if(m){
 // A stage is scored by its own checkpoint, so it may keep moves that stop the run reaching the
 // later ones. Going on from that run would leave the finish unreachable: the checkpoint list
 // would shrink to the ones still reached, and the last stage would grind every candidate to the
-// catch-all cap without ever keeping one. Put the run the stage started from back instead, so
-// the next checkpoint is tuned from a run that still finishes.
+// catch-all cap without ever keeping one. So walk back through the states this stage kept, from
+// the last, and hand over the last one that still finishes: the stage keeps everything up to the
+// move that broke the run instead of being thrown away whole. Only a stage whose states all fail
+// that measurement falls back to the run it started from.
+let pick=stageStates.length-1,k=null;
+while(pick>=0){
+// A state whose own check already found no finish needs no second measurement.
+if(!stageStates[pick].frames){pick--;continue}
+const s=stageStates[pick];
+ev.length=0;
+for(const e of s.events)ev.push(e);
+k=await measureEvents(trackId,ev,cap,workers[0]);
+recordSims(token,1);
+if(k&&k.fin)break;
+pick--}
+// The moves kept after the state that was taken back are not improvements any more: mark them
+// and tell the panel, or the log would claim gains the run does not have.
+let dropped=0;
+const keptBack=k&&k.fin?pick+1:0;
+for(let i=before.logLen+keptBack;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,dropped++;
+token.dead+=dropped;
+if(keptBack)token.best=k.frames,token.cp=k.cp,token.open=!1;
+else{
 ev.length=0;
 for(const e of before.events)ev.push(e);
-// The moves this stage kept are undone with it, so they are not improvements any more: mark
-// them and tell the panel, or the log would claim gains the run does not have.
-let dropped=0;
-for(let i=before.logLen;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,dropped++;
-token.dead+=dropped;
-onStep&&onStep(token,{stageUndone:!0,cp:stage.index,dropped:dropped});
-token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open,apply();}
+token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open}
+apply();
+onStep&&onStep(token,{stageUndone:!0,cp:stage.index,dropped:dropped,kept:keptBack})}
 onStep&&onStep(token,null);
 if(token.goal&&token.best+TIME_MARGIN<=token.goal&&!token.open){token.met=!0;break}
 // The finish stage is the last one; the checkpoint stages run out and hand over to it.
@@ -1659,8 +1688,8 @@ const now=Date.now();
 // A stage that was undone says so in the list, so the gains above it are not read as part of
 // the run shown on the right.
 if(step&&step.stageUndone){
-const row=el("div","pt-replay"),top=el("div","pt-rtop"),name=el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tr("undone"));
-name.style.opacity=".55",row.title=tr("The moves this stage kept were undone: the tuned run no longer reaches the finish.");
+const row=el("div","pt-replay"),top=el("div","pt-rtop"),name=el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+(step.kept?tr("final check failed"):tr("undone")));
+name.style.opacity=".55",row.title=step.kept?tr("The stage's final measurement did not reach the finish, so the search went back to the last state in this stage that does. Moves after it are dropped, moves before it are in the run."):tr("The moves this stage kept were undone: the tuned run no longer reaches the finish.");
 top.appendChild(name),step.dropped&&top.appendChild(el("span","pt-rtime","\u2212"+step.dropped)),row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight}
 else if(step&&step.revoked){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
@@ -1706,7 +1735,7 @@ if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.track
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
 window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
-Object.assign(DE,{"Won the checkpoint but the run no longer finishes, so the move was undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr \u2014 die Bewegung wurde zur\u00fcckgenommen.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is undone right there, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt sie ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie sofort zur\u00fcckgenommen \u2014 die Etappe gibt den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","In AI + Algorithm the original pass and the network take turns in every stage: the sweep of the toggles before the checkpoint comes first, then the network's proposals, and the next stage starts a fresh sweep. No stage can use up another stage's simulations, so every part of the track gets searched.":"Bei KI + Algorithmus wechseln sich in jeder Etappe der urspr\u00fcngliche Durchlauf und das Netz ab: zuerst der Durchlauf \u00fcber die Schalter vor dem Checkpoint, dann die Vorschl\u00e4ge des Netzes, und die n\u00e4chste Etappe beginnt mit einem neuen Durchlauf. Keine Etappe kann die Simulationen einer anderen verbrauchen, also wird jeder Teil der Strecke durchsucht.","moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
+Object.assign(DE,{"Won the checkpoint but the run no longer finishes, so the move was undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr \u2014 die Bewegung wurde zur\u00fcckgenommen.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is undone right there, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt sie ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie sofort zur\u00fcckgenommen \u2014 die Etappe gibt den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","In AI + Algorithm the original pass and the network take turns in every stage: the sweep of the toggles before the checkpoint comes first, then the network's proposals, and the next stage starts a fresh sweep. No stage can use up another stage's simulations, so every part of the track gets searched.":"Bei KI + Algorithmus wechseln sich in jeder Etappe der urspr\u00fcngliche Durchlauf und das Netz ab: zuerst der Durchlauf \u00fcber die Schalter vor dem Checkpoint, dann die Vorschl\u00e4ge des Netzes, und die n\u00e4chste Etappe beginnt mit einem neuen Durchlauf. Keine Etappe kann die Simulationen einer anderen verbrauchen, also wird jeder Teil der Strecke durchsucht.","final check failed":"Schlusspr\u00fcfung fehlgeschlagen","The stage's final measurement did not reach the finish, so the search went back to the last state in this stage that does. Moves after it are dropped, moves before it are in the run.":"Die Schlussmessung der Etappe erreichte das Ziel nicht, also ging die Suche auf den letzten Stand dieser Etappe zur\u00fcck, der es erreicht. Bewegungen danach sind verworfen, die davor sind in der Fahrt.","moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
 // A run as text: enough to rebuild it here or in another browser, and to submit it again.
 function runToText(){
 if(!moveRun)return"";
