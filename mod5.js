@@ -1510,7 +1510,7 @@ token.best=seed.frames,token.cp=seed.cp.slice(),token.open=!!seed.open,token.ent
 const target=(tas&&token.cp.length>=seed.next)?token.cp[seed.next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
 // The run this stage starts from, so a stage whose moves break the rest of the run can be undone.
-const before={frames:token.best,events:snap(),cp:token.cp.slice(),open:!!token.open,logLen:token.log.length};
+const before={frames:token.best,gate:stage.frame,events:snap(),cp:token.cp.slice(),open:!!token.open,logLen:token.log.length};
 // The states this stage kept, in order, so a stage whose final measurement fails can be taken
 // back to its last state that still finishes instead of to where it started.
 stageStates=[];
@@ -1584,12 +1584,12 @@ continue}
 // along the way, and the one it ended on - and the fastest K are what the checkpoint saves. The
 // next checkpoint is tuned from each of them.
 let cands;
-if(K<2)cands=[{events:snap(),frames:token.best,cp:token.cp.slice(),open:!!token.open}];
+if(K<2)cands=[{events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open}];
 else{
-cands=[{events:before.events,frames:before.frames,cp:before.cp,open:before.open}];
-for(const s of stageStates)if(s.frames>0&&!s.branch)cands.push({events:s.events,frames:s.frames,wait:!0});
-cands.push({events:snap(),frames:token.best,cp:token.cp.slice(),open:!!token.open})}
-for(const c of cands)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,cp:c.cp,open:!!c.open,wait:!!c.wait,next:seed.next+1});
+cands=[{events:before.events,frames:before.frames,gate:before.gate,cp:before.cp,open:before.open}];
+for(const s of stageStates)if(s.frames>0&&!s.branch)cands.push({events:s.events,frames:s.frames,gate:s.frame,wait:!0});
+cands.push({events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open})}
+for(const c of cands)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,gate:c.gate,cp:c.cp,open:!!c.open,wait:!!c.wait,next:seed.next+1});
 // Only the K fastest runs of a stage go on: the beam follows the runs that are winning and drops
 // the rest here, instead of tuning them to the end for nothing.
 const groups={};
@@ -1597,7 +1597,11 @@ for(const s of seeds)(groups[s.next]||(groups[s.next]=[])).push(s);
 seeds=[];
 for(const g in groups){
 const list=groups[g];
-list.sort(((a,b)=>a.frames-b.frames));
+// A checkpoint stage was tuned on its own gate, so its saved runs are the ones that cross that
+// gate earliest, with the faster finish breaking a tie. Ranking them by the finish alone hands
+// the stage back to the run it started from whenever the gate got faster and the rest of the
+// lap got slower, which is most of the time - that reverted every checkpoint.
+list.sort(((a,b)=>a.gate-b.gate||a.frames-b.frames));
 for(let i=0;i<list.length&&i<K;i++)list[i].slot=i,seeds.push(list[i])}}
 // A stop can leave the beam part-way, and every seed is a run that was measured end to end, so
 // the best of them and of the runs that already went through the finish stage is handed over.
