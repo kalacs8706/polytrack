@@ -1172,12 +1172,21 @@ return w&&"function"==typeof w.postMessage?[w]:[]}
 // one, so its reply carries the frame every checkpoint was crossed on. A checkpoint stage is
 // scored by the frame its own checkpoint is reached on, the finish stage by the finish frame.
 function cpList(res){
-const out=[],seen={},list=res&&res.checkpoints;
+const raw=[],seen={},list=res&&res.checkpoints;
 if(list&&list.length)for(let i=0;i<list.length;i++){
 const c=list[i];
 if(!c||"number"!=typeof c.index||"number"!=typeof c.frame||c.index<1||seen[c.index])continue;
-seen[c.index]=1,out.push({index:c.index,frame:c.frame})}
-out.sort((function(a,b){return a.index-b.index}));
+seen[c.index]=1,raw.push({index:c.index,frame:c.frame})}
+raw.sort((function(a,b){return a.index-b.index}));
+// The worker reports the checkpoint index out of the car state, so a run that finished (the
+// layout of the state changes with the finish flag) leaves a wild index behind - "CP 16182" at
+// the finish frame. Only 1, 2, 3, ... with increasing frames is a real sequence, which is the
+// filter tas/polytrack_tas.py applies too.
+const out=[];
+for(const c of raw){
+if(c.index!==out.length+1)break;
+if(out.length&&c.frame<=out[out.length-1].frame)break;
+out.push(c)}
 return out}
 function cpFrameOf(res,index){
 const list=cpList(res);
@@ -1210,14 +1219,14 @@ r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
 const mode=optMode,ties=!!optKeepTies;
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),base:Math.max(1,Math.floor(moveRun.frames)),dead:0,applied:0,goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
 let lastGood=null,workers=null;
 const snap=()=>ev.map((x=>({f:x.f,k:x.k,on:!!x.on})));
 const sameMoves=(a,b)=>{if(!b||a.length!==b.length)return!1;for(let i=0;i<a.length;i++){const x=a[i],y=b[i];if(x.f!==y.f||x.k!==y.k||!!x.on!==!!y.on)return!1}return!0};
-const apply=()=>{const f=token.best+TIME_MARGIN;moveRun.frames=f;moveRun.events=snap();lastGood={frames:f,events:snap()}};
+const apply=()=>{const f=token.best+TIME_MARGIN;moveRun.frames=f;moveRun.events=snap();lastGood={frames:f,events:snap()},token.applied=token.log.length};
 try{
 onStep&&onStep(token,null);
 // Stop works while the workers are still being built.
@@ -1392,7 +1401,7 @@ while(!token.stop&&guard++<64){
 const target=(tas&&token.cp.length>=next)?token.cp[next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
 // The run this stage starts from, so a stage whose moves break the rest of the run can be undone.
-const before={frames:token.best,events:snap(),cp:token.cp.slice(),open:!!token.open};
+const before={frames:token.best,events:snap(),cp:token.cp.slice(),open:!!token.open,logLen:token.log.length};
 // Busy is set before the stage is announced, so the panel draws the stage as skippable from
 // its first frame instead of a repaint later.
 token.stage=stage.index,token.stages=tas?token.cp.length+1:0,token.stageFrame=stage.index?stage.frame:0,token.pass={step:0,round:0,left:0,total:0},token.busy=!0;
@@ -1421,6 +1430,12 @@ else if(m){
 // the next checkpoint is tuned from a run that still finishes.
 ev.length=0;
 for(const e of before.events)ev.push(e);
+// The moves this stage kept are undone with it, so they are not improvements any more: mark
+// them and tell the panel, or the log would claim gains the run does not have.
+let dropped=0;
+for(let i=before.logLen;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,dropped++;
+token.dead+=dropped;
+onStep&&onStep(token,{stageUndone:!0,cp:stage.index,dropped:dropped});
 token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open,apply();}
 onStep&&onStep(token,null);
 if(token.goal&&token.best+TIME_MARGIN<=token.goal&&!token.open){token.met=!0;break}
@@ -1442,6 +1457,9 @@ if(m&&m.fin)token.best=m.frames,token.cp=m.cp,token.open=!1,apply()
 }
 }catch(e){}
 if(token.open&&lastGood){moveRun.frames=lastGood.frames;moveRun.events=lastGood.events}
+// Anything measured but not in the run that is handed over (a stop in the middle of a stage, or
+// a last measurement that no longer finishes) is not an improvement either.
+for(let i=lastGood?token.applied:0;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,token.dead++;
 normalizeMoves()}
 return token}
 function optTrackList(){
@@ -1604,7 +1622,13 @@ say(tr("Optimizing\u2026"),!0),paintBest();
 let lastSay=0;
 const token=await optimizeRun(id,goal,(function(tk,step){
 const now=Date.now();
-if(step&&step.kept){
+// A stage that was undone says so in the list, so the gains above it are not read as part of
+// the run shown on the right.
+if(step&&step.stageUndone){
+const row=el("div","pt-replay"),top=el("div","pt-rtop"),name=el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tr("undone"));
+name.style.opacity=".55",row.title=tr("The moves this stage kept were undone: the tuned run no longer reaches the finish.");
+top.appendChild(name),step.dropped&&top.appendChild(el("span","pt-rtime","\u2212"+step.dropped)),row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight}
+else if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
 const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":step.ai===3?"\u2295 ":step.ai===4?"\u2296 ":"";
 const shift=!step.ai||step.ai===0||step.ai===1;
@@ -1619,7 +1643,13 @@ say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs
 }),!!tasIn.checked);
 paintTas(token);
 const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
-say((token.met?tr("Goal reached \u2014 "):token.open?tr("The tuned run no longer reaches the finish \u2014 stopped at "):token.stop?tr("Stopped at "):tr("No improvement left \u2014 stopped at "))+fmtTime(token.best+TIME_MARGIN)+" \u00b7 "+token.log.length+" "+tr("improvements")+" \u00b7 "+token.sims+" "+tr("simulations")+" \u00b7 "+Math.round(token.sims/(secs/60))+" "+tr("runs/min")+" \u00b7 "+secs+" s",!0);
+// What the search actually handed over: the moves still in the run and the time they gained. A
+// checkpoint stage that was undone keeps its log rows, so the raw log count would claim gains
+// the run does not have.
+const kept=token.log.length-(token.dead||0),gain=token.base-(token.best+TIME_MARGIN);
+let same=0;
+for(const e of token.log)if(e.tie&&!e.dead)same++;
+say((token.met?tr("Goal reached \u2014 "):token.open?tr("The tuned run no longer reaches the finish \u2014 stopped at "):token.stop?tr("Stopped at "):tr("No improvement left \u2014 stopped at "))+fmtTime(token.best+TIME_MARGIN)+" \u00b7 "+kept+" "+tr("moves kept")+(same?" ("+same+" "+tr("same time")+")":"")+(token.dead?" \u00b7 "+token.dead+" "+tr("discarded"):"")+(gain>0?" \u00b7 +"+gain+" ms":gain<0?" \u00b7 "+gain+" ms":" \u00b7 "+tr("no gain"))+" \u00b7 "+token.sims+" "+tr("simulations")+" \u00b7 "+Math.round(token.sims/(secs/60))+" "+tr("runs/min")+" \u00b7 "+secs+" s",!0);
 }catch(err){say(tr("Optimization failed: ")+((err&&err.message)||err),!0)}
 finally{startBtn.disabled=!1,stopBtn.disabled=!0,nextBtn.disabled=!0,paintBest();
 try{tabHooks["Move editor"]&&tabHooks["Move editor"]()}catch(e){}}
@@ -1635,7 +1665,7 @@ if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.track
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
 window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
-Object.assign(DE,{"Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
+Object.assign(DE,{"moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
 // A run as text: enough to rebuild it here or in another browser, and to submit it again.
 function runToText(){
 if(!moveRun)return"";
