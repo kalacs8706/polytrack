@@ -22,6 +22,14 @@ clock and the real leaderboard code rather than reimplementing them.
 | `tas/` | The driver trainer (`polytrack_brain.py`), a Colab notebook that runs it with Google Drive persistence, and its captured pack/run files (not committed). |
 | Build scripts | `build_extension.cjs`, `rebuild_polymod.cjs`, `build_brain.cjs`, `build_lite.cjs`, `patch_web_api.cjs`, `patch_speed.py`. |
 
+## The leaderboard switch
+
+The header button switches which leaderboard the mod reads — **Public** (PolyTrack's own board)
+or **Private** (the self-hosted server). It covers the cheat badges and autopilot buttons on the
+game's leaderboard, the Copy run list and the Move editor's board, so they cannot disagree about
+where a row came from. The official API only answers its own game origin, so the switch appears
+where the mod runs on the official page (the extension); the web build stays on its own server.
+
 ## How the builds fit together
 
 - `node build_extension.cjs` — fills the track tables into `mod5.js` and writes

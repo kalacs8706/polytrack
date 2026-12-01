@@ -29,7 +29,7 @@ while(k<q.length&&q[k][0]<=cf){e=q[k++];if(e[0]>window.__ptRecLast){try{rec.reco
 if(k)q.splice(0,k);
 window.__ptRecStat.last=window.__ptRecLast;window.__ptRecStat.q=q.length;
 }catch(x){}};
-let yaw=0,pitch=0,open=!1,capture=null,panel=null,tabBar=null,panelBody=null,replayStatus=null,camCalls=0,camHintEl=null;
+let yaw=0,pitch=0,open=!1,capture=null,panel=null,tabBar=null,panelBody=null,replayStatus=null,camCalls=0,camHintEl=null,boardBtn=null;
 const pad={up:!1,down:!1,left:!1,right:!1};
 const tabs=[],tabHooks={},rate=2,limit=1.25;
 const TRACK_NAMES=__PT_TRACK_NAMES__;
@@ -244,7 +244,7 @@ requestAnimationFrame(loop);
 /* ---------- helpers ---------- */
 function el(tag,cls,text){const d=document.createElement(tag);cls&&(d.className=cls),null!=text&&(d.textContent=tr(text));return d}
 let langBtn=null,currentTab=null,fabEl=null;
-function setLang(l){lang="en"===l?"en":"de";try{localStorage.setItem(LANGKEY,lang)}catch(e){}langBtn&&(langBtn.textContent="de"===lang?"DE":"EN");localizeTitles(panel);for(const t of tabs){t.btn.textContent=tr(t.name),t.built=!1,t.pane.textContent=""}showTab(currentTab||"Camera");syncCamHint()}
+function setLang(l){lang="en"===l?"en":"de";try{localStorage.setItem(LANGKEY,lang)}catch(e){}langBtn&&(langBtn.textContent="de"===lang?"DE":"EN"),syncBoardBtn();localizeTitles(panel);for(const t of tabs){t.btn.textContent=tr(t.name),t.built=!1,t.pane.textContent=""}showTab(currentTab||"Camera");syncCamHint()}
 function applyOpen(){panel&&(panel.style.display=open?"":"none",open&&applyLayout()),fabEl&&(fabEl.style.display=open?"none":"")}
 function syncCamHint(){if(!camHintEl)return;camHintEl.textContent="de"===lang?"Halte die Pfeile oben oder IJKL gedr\u00fcckt, um zu umkreisen. Dr\u00fccke "+keyLabel(bind.menu)+", um PolyMod zu \u00f6ffnen oder zu schlie\u00dfen; "+keyLabel(bind.resetCam)+" zentriert die Ansicht.":"Hold the arrows above or IJKL to orbit. Press "+keyLabel(bind.menu)+" to open or close PolyMod; "+keyLabel(bind.resetCam)+" recentres the view."}
 function render(){if(!panel)return;for(const b of panel.querySelectorAll("[data-act]")){const a=b.dataset.act;b.textContent=capture===a?tr("Press a key\u2026"):keyLabel(bind[a]);b.classList.toggle("capturing",capture===a)}syncCamHint()}
@@ -492,16 +492,42 @@ para("Back up your profile before testing anything new. PolyMod stores its setti
 /* ---------- cheats: apply, admin, leaderboard cheat badges ---------- */
 const APIBASE=(function(){try{return String(window.__ptMPBase||"").replace(/\/+$/,"")}catch(e){return""}})();
 const OFFICIAL_BASE="https://vps.kodub.com";
-const COPYSRCKEY="ptCopySrc";
-// The Copy run tab can read either board. PolyTrack's own API only answers its own game
-// origin (a foreign origin gets 403), so it is offered on the official page only, which is
-// where the browser extension runs the mod; everywhere else the tab stays self-hosted.
+const BOARDKEY="ptBoardSrc",COPYSRCKEY="ptCopySrc";
+// The mod reads one leaderboard at a time: "public" is PolyTrack's own board, "private" is
+// this project's self-hosted server. PolyTrack's API only answers its own game origin (a
+// foreign origin gets 403), so the public board is only usable where the game itself is
+// official, which is where the browser extension puts the mod; the web build stays on its
+// own server.
 const ON_OFFICIAL=/^app-polytrack\.kodub\.com$/i.test(location.hostname);
-let copySrc=ON_OFFICIAL?"official":"mine";
-try{if("mine"===localStorage.getItem(COPYSRCKEY))copySrc="mine"}catch(e){}
-const copyBase=()=>"official"===copySrc?OFFICIAL_BASE:APIBASE;
-const copyBoard=()=>"official"===copySrc?"Official":"Own server";
-function setCopySrc(v){copySrc="official"===v?"official":"mine";try{localStorage.setItem(COPYSRCKEY,copySrc)}catch(e){}}
+const BOARD_SWITCH=ON_OFFICIAL&&!!APIBASE;
+let boardSrc=ON_OFFICIAL?"public":"private";
+try{
+// ptCopySrc is what the older board buttons stored, so an existing choice still counts.
+const old=localStorage.getItem(COPYSRCKEY),stored=localStorage.getItem(BOARDKEY);
+if("official"===old)boardSrc="public";else if("mine"===old)boardSrc="private";
+if("public"===stored||"private"===stored)boardSrc=stored}catch(e){}
+if("public"===boardSrc&&!ON_OFFICIAL)boardSrc="private";
+// copySrc is the older spelling ("official"/"mine") the copy and move-editor code still uses.
+let copySrc="public"===boardSrc?"official":"mine";
+const boardHooks=new Set();
+const copyBase=()=>"public"===boardSrc?OFFICIAL_BASE:APIBASE;
+const copyBoard=()=>"public"===boardSrc?"Public":"Private";
+// One switch for every board read: the leaderboard badges, the Copy run list and the Move
+// editor all ask copyBase(), so they have to agree on which board that is.
+function setBoard(v){
+const next="public"===v?"public":"private";
+if(next===boardSrc)return;
+boardSrc=next,copySrc="public"===boardSrc?"official":"mine";
+try{localStorage.setItem(BOARDKEY,boardSrc),localStorage.setItem(COPYSRCKEY,copySrc)}catch(e){}
+for(const hook of boardHooks)try{hook()}catch(e){}}
+function setCopySrc(v){setBoard("official"===v?"public":"private")}
+function syncBoardBtn(){
+if(!boardBtn)return;
+const now=copyBoard();
+boardBtn.textContent=tr(now);
+boardBtn.title=tr("Leaderboard board")+": "+tr(now)+" \u2014 "+tr("Click to switch to ")+tr("public"===boardSrc?"Private":"Public");
+}
+Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: "});
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
 Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
@@ -544,7 +570,7 @@ let tries=0;
 const go=async()=>{
 if("function"!=typeof window.__ptStartReplay||!document.getElementById("ui")){if(++tries<12)return setTimeout(go,1500);return}
 try{
-const d=await apiJson("recordings?version=0.6.3&ids="+encodeURIComponent(p.entryId));
+const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(p.entryId));
 const rec=d&&d[0];
 if(!rec||"string"!=typeof rec.recording)throw new Error("replay not available");
 try{localStorage.removeItem(PENDKEY)}catch(e){}
@@ -588,7 +614,7 @@ await armAutopilotEntry(en.id,en.nickname||"");
 }
 async function armAutopilotEntry(entryId,name){
 try{
-const d=await apiJson("recordings?version=0.6.3&ids="+encodeURIComponent(entryId));
+const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(entryId));
 const r=d&&d[0];
 if(!r||"string"!=typeof r.recording)throw new Error("recording not available");
 window.__ptAutoOn=!0;
@@ -607,14 +633,17 @@ armAutopilotEntry(p.entryId,p.name||"");
 let ledCache={key:"",at:0,entries:null};
 function annotateLeaderboard(){
 try{
-if(!APIBASE||!curTrack.id)return;
+// Which board the badges come from is the one the header switch names, so the rows the game
+// shows and the rows being matched up are the same board.
+const base=copyBase();
+if(!base||!curTrack.id)return;
 const root=document.querySelector(".leaderboard-ui");if(!root)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
-const key=curTrack.id+"|"+rows.length,now=Date.now();
+const key=boardSrc+"|"+curTrack.id+"|"+rows.length,now=Date.now();
 if(ledCache.key!==key||now-ledCache.at>15000){
   ledCache={key:key,at:now,entries:null};
-  fetch(APIBASE+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"})
+  fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"})
     .then(r=>r.json()).then(d=>{ledCache.entries=(d&&d.entries)||[]}).catch(()=>{});
   return}
 if(!ledCache.entries)return;
@@ -674,11 +703,11 @@ rfr.type="button",head.appendChild(count),head.appendChild(rfr),pane.appendChild
 if(ON_OFFICIAL){
 const srcRow=el("div","pt-row"),srcLbl=el("span","pt-label",tr("Board:"));
 srcRow.appendChild(srcLbl);
-const srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button";b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setCopySrc(value),syncSrc(),say("",!1),paint()}));return [b,value]}));
+const srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button";b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setBoard("official"===value?"public":"private"),say("",!1),paint()}));return [b,value]}));
 for(const [b] of srcBtns)srcRow.appendChild(b);
 pane.appendChild(srcRow);
 var syncSrc=()=>{for(const [b,v] of srcBtns){const on=copySrc===v;b.style.opacity=on?"1":".55";b.style.background=on?"rgba(255,255,255,.28)":""}};
-syncSrc()}
+boardHooks.add(syncSrc),syncSrc()}
 const list=el("div","pt-list");pane.appendChild(list);
 const statusEl=el("div","pt-status","");pane.appendChild(statusEl);
 pane.appendChild(el("div","pt-hint","Loads that run's stored replay into the Move editor, so you can change the inputs and the time before you submit it to the leaderboard."));
@@ -1440,11 +1469,11 @@ const trackRow=el("div","pt-row");
 trackRow.appendChild(el("span","pt-label",tr("Track"))),trackRow.appendChild(sel),pane.appendChild(trackRow);
 let refreshSrc=null;
 if(ON_OFFICIAL){
-const srcRow=el("div","pt-row"),srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button",b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setCopySrc(value),refreshSrc&&refreshSrc(),say("",!1)}));return [b,value]}));
+const srcRow=el("div","pt-row"),srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button",b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setBoard("official"===value?"public":"private"),say("",!1)}));return [b,value]}));
 srcRow.appendChild(el("span","pt-label",tr("Board:")));
 for(const [b] of srcBtns)srcRow.appendChild(b);
 refreshSrc=()=>{for(const [b,v] of srcBtns){const on=copySrc===v;b.style.opacity=on?"1":".55",b.style.background=on?"rgba(255,255,255,.28)":""}};
-pane.appendChild(srcRow),refreshSrc()}
+pane.appendChild(srcRow),boardHooks.add(refreshSrc),refreshSrc()}
 const bestEl=el("div","pt-count","");pane.appendChild(bestEl);
 const goalRow=el("div","pt-row"),goalIn=document.createElement("input");
 goalIn.type="number",goalIn.className="pt-num",goalIn.min="1",goalIn.step="0.001",goalIn.style.width="86px",goalIn.title=tr("Goal (s)");
@@ -2064,7 +2093,10 @@ document.head.appendChild(css);
 if(TOUCH)document.documentElement.classList.add("pt-touch");
 panel=el("div");panel.id="pt-mod-panel";panel.style.display="none";
 const head=el("div","pt-head");head.appendChild(el("span","pt-title","PolyMod"));
-langBtn=el("button","pt-mini","de"===lang?"DE":"EN");langBtn.type="button";langBtn.title="de"===lang?"Auf Englisch umschalten":"Switch to German";langBtn.style.marginLeft="auto",langBtn.style.marginRight="8px";langBtn.addEventListener("click",(e=>{e.preventDefault(),setLang("de"===lang?"en":"de")}));
+// The board switch lives in the header because the panel's own lists are not the only thing
+// that reads through it: the cheat badges on the game's leaderboard do too.
+if(BOARD_SWITCH){boardBtn=el("button","pt-mini","");boardBtn.type="button";boardBtn.style.marginLeft="auto",boardBtn.style.marginRight="8px";boardBtn.addEventListener("click",(e=>{e.preventDefault(),setBoard("public"===boardSrc?"private":"public"),boardBtn.blur()}));head.appendChild(boardBtn),boardHooks.add(syncBoardBtn),syncBoardBtn()}
+langBtn=el("button","pt-mini","de"===lang?"DE":"EN");langBtn.type="button";langBtn.title="de"===lang?"Auf Englisch umschalten":"Switch to German";langBtn.style.marginLeft=BOARD_SWITCH?"0":"auto",langBtn.style.marginRight="8px";langBtn.addEventListener("click",(e=>{e.preventDefault(),setLang("de"===lang?"en":"de")}));
 const close=el("button","pt-close","\u00d7");close.type="button",close.title=tr("Close (Right Shift)"),close.addEventListener("click",(e=>{e.preventDefault(),open=!1,applyOpen()}));
 head.appendChild(langBtn),head.appendChild(close),panel.appendChild(head);
 tabBar=el("div","pt-tabs"),panelBody=el("div","pt-pane-wrap"),panel.appendChild(tabBar),panel.appendChild(panelBody);
