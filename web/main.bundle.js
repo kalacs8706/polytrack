@@ -1342,15 +1342,20 @@ e.f=t.frame;
 // move that breaks the finish is not dropped on that first check: it opens a branch and the next
 // moves are tried from it, because one of them can put the finish back.
 const fin=stage.index?await stillFinishes(stage):1;
-if(stage.index&&!fin&&!branchOpen(stage,pre,preFrame)){
+if(stage.index&&!fin){
+// A branch that is already open has to be rewound before this move is judged; with no branch
+// open only this move has to be undone.
+const wasOpen=!!stage.openBase;
+if(!branchOpen(stage,pre,preFrame)){
 const dropped=branchClose(stage);
 dropped&&onStep&&onStep(token,{branchUndone:!0,dropped:dropped,cp:stage.index||0});
-e.f=wasF;
+wasOpen||(e.f=wasF);
 onStep&&onStep(token,{key:e.k,delta:t.dir*step,cp:stage.index||0,frame:results[kept],revoked:!0,tie:tie});
-continue}
+continue}}
 const repaired=!!fin&&branchKept(stage);
-// The state the move leaves, with the finish its check measured.
-stageStates.push({events:snap(),frames:stage.index?fin:0,frame:results[kept],branch:!fin});
+// The state the move leaves, with the finish its check measured. Its log row is the one at the
+// current length, kept with it so a rollback can mark exactly the rows after a given state.
+stageStates.push({events:snap(),frames:stage.index?fin:0,frame:results[kept],branch:!fin,logIndex:token.log.length});
 token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:preFrame,cp:stage.index||0,tie:tie,branch:!fin,entry:token.entry});
 stage.frame=results[kept],token.stageFrame=stage.frame;
 token.aiHeld=heldTable(ev),aiLiveSet(stage.frame,trackAt(token.trackModel,token.cp,stage.frame),token.aiHeld);
@@ -1451,16 +1456,21 @@ const prev=stage.frame,tie=f===prev;
 // reaching the finish opens a branch the next moves are tried from, instead of being undone at
 // once. Only a branch that never gets the finish back is dropped, whole.
 const fin=stage.index?await stillFinishes(stage):1;
-if(stage.index&&!fin&&!branchOpen(stage,before,prev)){
+if(stage.index&&!fin){
+const wasOpen=!!stage.openBase;
+if(!branchOpen(stage,before,prev)){
 const dropped=branchClose(stage);
 dropped&&onStep&&onStep(token,{branchUndone:!0,dropped:dropped,cp:stage.index});
-ev.length=0;
-for(const e of before)ev.push(e);
+// Rewinding an open branch has already put the run back at its start; only a rejected single
+// move has to be undone here. Restoring `before` after a rewind would keep a state that does
+// not finish, while stage.frame says it is back at the branch's start.
+if(!wasOpen){ev.length=0;for(const e of before)ev.push(e)}
 onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,cp:stage.index,frame:f,revoked:!0,tie:tie,ai:p.kind});
-continue}
+continue}}
 const repaired=!!fin&&branchKept(stage);
-// The state the move leaves, with the finish its check measured.
-stageStates.push({events:snap(),frames:stage.index?fin:0,frame:f,branch:!fin});
+// The state the move leaves, with the finish its check measured. Its log row is the one at the
+// current length, kept with it so a rollback can mark exactly the rows after a given state.
+stageStates.push({events:snap(),frames:stage.index?fin:0,frame:f,branch:!fin,logIndex:token.log.length});
 stage.frame=f,token.stageFrame=f;
 token.aiHeld=heldTable(ev),aiLiveSet(f,trackAt(token.trackModel,token.cp,f),token.aiHeld);
 // The trajectory just changed, so what failed before is no longer a fact about this run.
@@ -1525,7 +1535,9 @@ onStep&&onStep(token,{stageStart:!0,cp:stage.index});
 token.stageSims=0;
 if("ai"!==mode)await runStage(stage);
 if(!halt()&&"algo"!==mode)await runAiStage(stage);
-if(token.stop)break;
+// A stage cut short was never measured as a run, so what it kept is not part of the result: the
+// rows are remembered here and dropped with the run at the end instead of being reported as kept.
+if(token.stop){token.cutStage=before.logLen;break}
 // Next checkpoint was pressed: the rest of this stage is dropped, the search goes on.
 if(token.skip)token.skip=!1;
 token.busy=!1;
@@ -1559,13 +1571,18 @@ pick--}
 // and tell the panel, or the log would claim gains the run does not have.
 let dropped=0;
 const keptBack=k&&k.fin?pick+1:0;
-for(let i=before.logLen+keptBack;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,dropped++;
+// A stage can have closed a branch before this state was kept, and its rows stay in the log, so
+// the rows to drop are counted from the state that was kept, not from a number of states.
+const from=keptBack?stageStates[pick].logIndex+1:before.logLen;
+for(let i=from;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,dropped++;
 token.dead+=dropped;
-if(keptBack)token.best=k.frames,token.cp=k.cp,token.open=!1;
+// The gate the stage ended on belongs to the state that was taken back, not to the run that is
+// now in memory, so it goes back with the run.
+if(keptBack)token.best=k.frames,token.cp=k.cp,token.open=!1,stage.frame=stageStates[pick].frame,token.stageFrame=stage.frame;
 else{
 ev.length=0;
 for(const e of before.events)ev.push(e);
-token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open}
+token.best=before.frames,token.cp=before.cp.length?before.cp:token.cp,token.open=before.open,stage.frame=before.gate,token.stageFrame=stage.frame}
 apply();
 onStep&&onStep(token,{stageUndone:!0,cp:stage.index,dropped:dropped,kept:keptBack})}
 // The branch's moves are in the run when the boundary measurement finished, and gone when the
@@ -1581,15 +1598,16 @@ if(!bestRun||done.frames<bestRun.frames)bestRun=done;
 continue}
 // With one run per checkpoint the stage's own result goes on, exactly as before. With several,
 // every state the stage measured is a candidate - the run it started from, the runs it kept
-// along the way, and the one it ended on - and the fastest K are what the checkpoint saves. The
-// next checkpoint is tuned from each of them.
+// along the way, and the one it ended on - and the K that cross the gate earliest are what the
+// checkpoint saves. The next checkpoint is tuned from each of them. A candidate that does not
+// reach the finish is not a run the next stage can start from, so it is left out.
 let cands;
 if(K<2)cands=[{events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open}];
 else{
-cands=[{events:before.events,frames:before.frames,gate:before.gate,cp:before.cp,open:before.open}];
+cands=[{events:before.events,frames:before.frames,gate:before.gate,cp:before.cp,open:!!before.open}];
 for(const s of stageStates)if(s.frames>0&&!s.branch)cands.push({events:s.events,frames:s.frames,gate:s.frame,wait:!0});
 cands.push({events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open})}
-for(const c of cands)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,gate:c.gate,cp:c.cp,open:!!c.open,wait:!!c.wait,next:seed.next+1});
+for(const c of cands)if(!c.open)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,gate:c.gate,cp:c.cp,open:!1,wait:!!c.wait,next:seed.next+1});
 // Only the K fastest runs of a stage go on: the beam follows the runs that are winning and drops
 // the rest here, instead of tuning them to the end for nothing.
 const groups={};
@@ -1605,12 +1623,20 @@ list.sort(((a,b)=>a.gate-b.gate||a.frames-b.frames));
 for(let i=0;i<list.length&&i<K;i++)list[i].slot=i,seeds.push(list[i])}}
 // A stop can leave the beam part-way, and every seed is a run that was measured end to end, so
 // the best of them and of the runs that already went through the finish stage is handed over.
-let pickRun=bestRun;
+// Only a run that reaches the finish can be handed over: a finish stage that ended on a broken
+// run (it can, when its own states all failed) must not become the result.
+let pickRun=bestRun&&!bestRun.open?bestRun:null;
 for(const s of seeds)if(!s.open&&(!pickRun||s.frames<pickRun.frames))pickRun=s;
 if(pickRun){
 ev.length=0;
 for(const e of pickRun.events)ev.push({f:e.f,k:e.k,on:!!e.on});
 token.best=pickRun.frames,token.cp=(pickRun.cp||token.cp).slice(),token.open=!!pickRun.open,token.recordEntry=pickRun.id;
+// Rows of a stage that was cut short belong to a run that was never completed, so they are not
+// part of the run handed over and must not count as kept.
+if(token.cutStage!=null){
+let cut=0;
+for(let i=token.cutStage;i<token.log.length;i++)if(!token.log[i].dead)token.log[i].dead=1,cut++;
+token.dead+=cut}
 apply()}
 }
 }finally{
@@ -2686,6 +2712,12 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
+
+
 
 
 

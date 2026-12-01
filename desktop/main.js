@@ -7,6 +7,7 @@ const http=require("http"),fs=require("fs"),path=require("path");
 const ROOT=path.join(__dirname,"app");
 const MIME={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".json":"application/json",".wasm":"application/wasm",".css":"text/css",".map":"application/json",".svg":"image/svg+xml",".png":"image/png",".glb":"model/gltf-binary",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".mp3":"audio/mpeg",".ogg":"audio/ogg",".wav":"audio/wav",".bin":"application/octet-stream"};
 const server=http.createServer((req,res)=>{
+try{
 // Only the path is used, and it is resolved against the build directory: nothing outside it is
 // ever served.
 const url=decodeURIComponent((req.url||"/").split("?")[0].split("#")[0]);
@@ -16,7 +17,10 @@ if(url.endsWith("/"))file=path.join(file,"index.html");
 fs.stat(file,(err,st)=>{
 if(err||!st.isFile()){res.writeHead(404,{"Content-Type":"text/plain"});return res.end("not found")}
 res.writeHead(200,{"Content-Type":MIME[path.extname(file).toLowerCase()]||"application/octet-stream","Cache-Control":"no-cache"});
-fs.createReadStream(file).on("error",()=>res.end()).pipe(res)})});
+fs.createReadStream(file).on("error",()=>res.end()).pipe(res)})}
+catch(e){
+// A malformed request (a broken escape, a null byte) must not take the whole app down.
+try{res.writeHead(400,{"Content-Type":"text/plain"}).end("bad request")}catch(_){}}});
 const listen=()=>new Promise((resolve,reject)=>{
 server.once("error",reject);
 server.listen(0,"127.0.0.1",()=>resolve(server.address().port))});
