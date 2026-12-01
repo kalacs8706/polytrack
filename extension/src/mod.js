@@ -930,6 +930,7 @@ return Math.max(1,Math.round(res.frames)-1)}
 /* ---------- Optimize: pull a track's best run, then tune its moves one by one ---------- */
 Object.assign(DE,{"Optimize":"Optimieren","Track":"Strecke","Goal (s)":"Ziel (s)","Start":"Start","Stop":"Stopp","best":"Bestzeit","goal":"Ziel","improvements":"Verbesserungen","simulations":"Simulationen","runs/min":"Fahrten/min","The optimizer is still running \u2014 press Stop first.":"Der Optimierer l\u00e4uft noch \u2014 dr\u00fccke zuerst Stopp.","Own server":"Eigener Server","Official":"Offiziell","Select a track first.":"W\u00e4hle zuerst eine Strecke.","No track file for this track \u2014 open the track in the game once.":"Keine Streckendatei f\u00fcr diese Strecke \u2014 \u00f6ffne die Strecke einmal im Spiel.","Goal must be above 0 seconds.":"Das Ziel muss \u00fcber 0 Sekunden liegen.","Loading the best run\u2026":"Beste Fahrt wird geladen\u2026","Optimizing\u2026":"Wird optimiert\u2026","Optimization failed: ":"Optimierung fehlgeschlagen: ","Goal reached \u2014 ":"Ziel erreicht \u2014 ","Stopped at ":"Gestoppt bei ","No improvement left \u2014 stopped at ":"Keine Verbesserung mehr \u2014 gestoppt bei ","No simulation worker yet \u2014 start a race once, then the game has a physics worker.":"Noch kein Simulations-Worker \u2014 starte einmal ein Rennen, dann hat das Spiel einen Physik-Worker.","This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again.":"Diese Fahrt l\u00e4sst sich mit der aktuell laufenden Physik nicht nachfahren. Setze Autogeschwindigkeit und Grip im Cheats-Tab zur\u00fcck und versuche es erneut.","The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.":"Der Optimierer l\u00e4dt die schnellste Fahrt der gew\u00e4hlten Rangliste, verschiebt dann einen Eingabe-Wechsel nach dem anderen und simuliert die Fahrt: was schneller macht, bleibt, was langsamer macht oder das Ziel verfehlt, wird zur\u00fcckgenommen. Er stoppt beim Ziel oder wenn keine einzelne Bewegung mehr hilft, und l\u00e4sst das Ergebnis im Fahrt-Editor."});
 Object.assign(DE,{"TAS \u2014 checkpoint by checkpoint":"TAS \u2014 Checkpoint f\u00fcr Checkpoint","stored as ":"gespeichert als "," (+0.001 s slack)":" (+0,001 s Puffer)","Simulate and the optimizer store a time 0.001 s slower than they measure, so the server's replay cannot come out faster than the run.":"Simulieren und der Optimierer speichern die Zeit 0,001 s langsamer als gemessen, damit die Pr\u00fcfung des Servers nicht schneller ausf\u00e4llt als die Fahrt.","Finish":"Ziel","The tuned run no longer reaches the finish \u2014 stopped at ":"Die optimierte Fahrt erreicht das Ziel nicht mehr \u2014 gestoppt bei ","Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.":"Checkpoint f\u00fcr Checkpoint: die Fahrt wird in Etappen optimiert \u2014 erst nur die Eingaben bis zum ersten Checkpoint, dann von diesem Ergebnis aus die bis zum zweiten, und so weiter, mit dem Ziel als letzter Etappe. Eine Etappe wird nach dem Frame bewertet, in dem ihr Checkpoint erreicht wird, also darf sie auch Bewegungen behalten, die den Rest der Fahrt langsamer machen."});
+Object.assign(DE,{"Keep equal times":"Gleiche Zeiten behalten","Keep equal times: a change that finishes on exactly the same frame as the run it was tried on is kept instead of undone, so the search can walk sideways at the same time and look for a faster run from there. It simulates more and takes longer.":"Gleiche Zeiten behalten: eine \u00c4nderung, die genau auf demselben Frame endet wie die Fahrt, an der sie getestet wurde, bleibt erhalten statt zur\u00fcckgenommen \u2014 so kann die Suche seitw\u00e4rts auf gleicher Zeit weiterlaufen und von dort eine schnellere Fahrt finden. Sie simuliert dann mehr und braucht l\u00e4nger."});
 Object.assign(DE,{"tested":"getestet","ETA":"Rest","ETA (this pass)":"Rest (dieser Durchlauf)","Next checkpoint":"N\u00e4chster Checkpoint","Skip the rest of this stage and start the next checkpoint.":"Den Rest dieser Etappe \u00fcberspringen und mit dem n\u00e4chsten Checkpoint beginnen.","step":"Schritt","pass":"Durchlauf","moves left":"Bewegungen \u00fcbrig","measuring\u2026":"wird gemessen\u2026","skipping\u2026":"wird \u00fcbersprungen\u2026"});
 // Moving a toggle changes the whole trajectory, so every try is a full simulation. The steps
 // grow only once a size stops finding anything: 1 frame first, as asked, then coarser sizes
@@ -1149,6 +1150,10 @@ push({kind:4,key:e.k,dir:0,step:delta,n:1,on:!!e.on,edits:[],rm:[i],meanF:e.f,sp
 return out}
 let optMode="ai";
 try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||(optMode=v)}catch(e){}
+// Ties: keep a candidate that finishes on exactly the same frame as the run it was tried on,
+// so the search can walk sideways and look for a faster run from that other shape.
+let optKeepTies=!1;
+try{optKeepTies="1"===localStorage.getItem("ptOptKeepTies")}catch(e){}
 let optTrackId="",optSearch=null;
 // The worker stops at the frame passed as the target, so a try is only run until it is slower
 // than the best so far: a move that makes the run slower (or crashes it) costs no more than
@@ -1181,8 +1186,10 @@ return 0}
 // The worker stops at the frame passed as the target, so a try runs only until the stage it
 // belongs to is missed: a move that makes that stage slower (or crashes the car) costs no more
 // than a move that helps.
-async function runTry(trackId,events,cap,worker,stage){
-const c=Math.max(2,Math.floor(cap));
+async function runTry(trackId,events,cap,worker,stage,ties){
+// With ties kept the cap gets one frame of slack: a candidate that finishes on exactly the
+// frame of the run it was tried on has to come back as that frame, not as 0 ("did not finish").
+const c=Math.max(2,Math.floor(cap)+(ties?1:0));
 const res=await postVerify(trackId,encodeMoves(events),c,undefined,worker);
 if(stage&&stage.index){const f=cpFrameOf(res,stage.index);return f&&f<c?f:0}
 if(!res||!res.finished||"number"!=typeof res.frames)return 0;
@@ -1202,8 +1209,8 @@ if(dt>=2e3){const inst=r.n*6e4/dt;r.rate=r.rate?r.rate*.6+inst*.4:inst,r.n=0,r.l
 r.n+=count}
 async function optimizeRun(trackId,goalFrames,onStep,tas){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
-const mode=optMode;
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
+const mode=optMode,ties=!!optKeepTies;
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
 optSearch=token;
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
@@ -1255,25 +1262,30 @@ if(!tries.length)continue;
 // Both directions are timed from the same state, so they can run at the same time on two
 // workers. The earlier one wins, exactly like trying them one after the other, and a losing
 // direction is never written into the run, so it needs no undo.
-const simFor=(function(t){const copy=ev.slice();copy[i]={f:t.frame,k:e.k,on:!!e.on};return runTry(trackId,copy,stage.frame,t.worker,stage)});
+const simFor=(function(t){const copy=ev.slice();copy[i]={f:t.frame,k:e.k,on:!!e.on};return runTry(trackId,copy,stage.frame,t.worker,stage,ties)});
 let results;
 if(pair[1]!==pair[0])results=await Promise.all(tries.map(simFor));
 else{results=[];for(const t of tries)results.push(await simFor(t))}
 recordSims(token,results.length),token.algoSims+=results.length;
 let kept=-1;
+// A faster result always wins over a tie, whichever direction it came from; a tie is only
+// taken when nothing was faster.
 for(let j=0;j<results.length;j++)if(results[j]&&results[j]<stage.frame){kept=j;break}
+if(kept<0&&ties)for(let j=0;j<results.length;j++)if(results[j]===stage.frame){kept=j;break}
 if(kept>=0){
-const t=tries[kept];
+const t=tries[kept],tie=results[kept]===stage.frame;
 e.f=t.frame;
-token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:stage.frame,cp:stage.index||0});
+token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:stage.frame,cp:stage.index||0,tie:tie});
 stage.frame=results[kept],token.stageFrame=stage.frame;
 token.aiHeld=heldTable(ev),aiLiveSet(stage.frame,trackAt(token.trackModel,token.cp,stage.frame),token.aiHeld);
 // The finish stage scores the run's own time, so the editor can follow it move by move. A
 // checkpoint stage leaves a run that may not reach the finish any more, so it is written only
 // once the whole thing has been measured again.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
-onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame});
-gain=!0;
+onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,tie:tie});
+// A tie keeps the run but does not restart the rounds: the toggles left in this round are
+// tried from the new shape, then the next step goes on from there.
+tie||(gain=!0);
 }else onStep&&onStep(token,null);
 // When the AI pass follows, the algorithm hands over after a fair share of the simulations
 // instead of grinding through every step and round first: the AI pass covers the rest.
@@ -1347,19 +1359,19 @@ if(p.rm&&p.rm.length)for(const i of p.rm.slice().sort(((a,b)=>b-a)))ev.splice(i,
 if(p.add){let at=ev.findIndex((x=>x.f>p.add.f));at<0&&(at=ev.length),ev.splice(at,0,{f:p.add.f,k:p.add.k,on:!!p.add.on})}
 token.pass={step:mag.delta,round:round+1,left:Math.max(0,props.length-pi-1),total:props.length};
 token.tried++,tried[p.sig]=1,used++;
-const f=await runTry(trackId,ev,stage.frame,pair[0],stage);
+const f=await runTry(trackId,ev,stage.frame,pair[0],stage,ties);
 recordSims(token,1);
 ai.samples++,aiLearn(net,aiFeat(p,stage,token),aiTarget(stage,f),hid);
-if(f&&f<stage.frame){
-const prev=stage.frame;
+if(f&&(f<stage.frame||ties&&f===stage.frame)){
+const prev=stage.frame,tie=f===prev;
 stage.frame=f,token.stageFrame=f;
 token.aiHeld=heldTable(ev),aiLiveSet(f,trackAt(token.trackModel,token.cp,f),token.aiHeld);
 // The trajectory just changed, so what failed before is no longer a fact about this run.
 for(const k in tried)delete tried[k];
-token.log.push({frames:f,key:p.key,delta:p.dir*mag.delta,from:prev,cp:stage.index||0,ai:p.kind});
+token.log.push({frames:f,key:p.key,delta:p.dir*mag.delta,from:prev,cp:stage.index||0,ai:p.kind,tie:tie});
 // The finish stage scores the run's own time, so the editor can follow it move by move.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
-onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind});
+onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind,tie:tie});
 gain=!0;
 break}
 ev.length=0;
@@ -1490,6 +1502,14 @@ tasIn.type="checkbox",tasIn.id="pt-opt-tas",tasIn.style.marginRight="8px",tasIn.
 const tasLbl=el("label","pt-label",tr("TAS \u2014 checkpoint by checkpoint"));
 tasLbl.htmlFor="pt-opt-tas",tasLbl.style.cursor="pointer";
 tasRow.appendChild(tasIn),tasRow.appendChild(tasLbl),pane.appendChild(tasRow);
+// Off by default. On, a candidate that finishes on exactly the same frame as the run it was
+// tried on is kept instead of undone, so the search can move sideways and try from there.
+const tieRow=el("div","pt-row"),tieIn=document.createElement("input");
+tieIn.type="checkbox",tieIn.id="pt-opt-ties",tieIn.style.marginRight="8px",tieIn.checked=!!optKeepTies,tieIn.title=tr("Keep equal times");
+const tieLbl=el("label","pt-label",tr("Keep equal times"));
+tieLbl.htmlFor="pt-opt-ties",tieLbl.style.cursor="pointer";
+tieIn.addEventListener("change",(()=>{optKeepTies=!!tieIn.checked;try{localStorage.setItem("ptOptKeepTies",optKeepTies?"1":"0")}catch(e){}}));
+tieRow.appendChild(tieIn),tieRow.appendChild(tieLbl),pane.appendChild(tieRow);
 // How the search picks its candidates: the original algorithm, the trained network, or the
 // algorithm first and the network afterwards. The choice is remembered.
 const modeRow=el("div","pt-row"),modeSel=document.createElement("select");
@@ -1563,6 +1583,7 @@ nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
 pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or when no single move helps any more, and leaves the result in the Move editor.")));
 pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
+pane.appendChild(el("div","pt-hint",tr("Keep equal times: a change that finishes on exactly the same frame as the run it was tried on is kept instead of undone, so the search can walk sideways at the same time and look for a faster run from there. It simulates more and takes longer.")));
 const paintBest=()=>{
 if(!moveRun){bestEl.textContent=tr("No run loaded \u2014 press Copy in the Copy run tab.");return}
 bestEl.textContent=fmtTime(moveRun.frames)+" \u00b7 "+moveRun.events.length+" "+tr("moves")+" \u00b7 "+trackLabel(moveRun.trackId)+" \u00b7 "+(moveRun.source||"")+" \u00b7 "+tr("official"===moveRun.src?"Official":"Own server")};
@@ -1587,7 +1608,7 @@ if(step&&step.kept){
 const row=el("div","pt-replay"),top=el("div","pt-rtop");
 const tag=step.ai===1?"\u29c9 ":step.ai===2?"\u21c4 ":step.ai===3?"\u2295 ":step.ai===4?"\u2296 ":"";
 const shift=!step.ai||step.ai===0||step.ai===1;
-top.appendChild(el("span","pt-rname",(step.cp?"CP"+step.cp+" ":"")+tag+step.key+(shift?" "+(step.delta>0?"+":"")+step.delta+" ms":"")));
+top.appendChild(el("span","pt-rname",(step.tie?"= ":"")+(step.cp?"CP"+step.cp+" ":"")+tag+step.key+(shift?" "+(step.delta>0?"+":"")+step.delta+" ms":"")));
 top.appendChild(el("span","pt-rtime",fmtTime((step.frame||tk.best)+(step.cp?0:TIME_MARGIN))));
 row.appendChild(top),list.appendChild(row),list.scrollTop=list.scrollHeight,paintBest()}
 else if(!step&&now-lastSay<250)return;
@@ -1613,7 +1634,7 @@ const o=document.createElement("option");o.value=id,o.textContent=trackLabel(id)
 if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.trackId;
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
-window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
+window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
 Object.assign(DE,{"Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
 // A run as text: enough to rebuild it here or in another browser, and to submit it again.
 function runToText(){
