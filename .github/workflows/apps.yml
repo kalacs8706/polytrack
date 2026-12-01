@@ -2,8 +2,8 @@ name: App builds
 
 # Packages the game's static build (web/) as a Windows app, a Linux app and an Android app.
 # The game's own source is not in this repo, so nothing is compiled here: the build in web/ is
-# wrapped and shipped. Pushing a tag (v*) or running this by hand puts the results on Releases;
-# a push to main or to a platform branch only builds, so the artifacts are there to download.
+# wrapped and shipped. All three platforms are built from main, so a single push covers them; a
+# tag (v*) or a manual run with publish on also attaches the results to Releases.
 
 on:
   workflow_dispatch:
@@ -13,8 +13,8 @@ on:
         type: boolean
         default: true
   push:
+    branches: [main]
     tags: ["v*"]
-    branches: [main, windows, linux, android]
 
 permissions:
   contents: write
@@ -29,7 +29,6 @@ env:
 jobs:
   windows:
     name: Windows
-    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +49,6 @@ jobs:
 
   linux:
     name: Linux
-    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'linux'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +71,6 @@ jobs:
 
   android:
     name: Android
-    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,7 +88,7 @@ jobs:
           rm -rf android-app/www/electron android-app/www/package.json
       - name: Install Capacitor
         working-directory: android-app
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Generate the Android project
         working-directory: android-app
         run: |

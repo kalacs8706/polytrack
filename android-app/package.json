@@ -4,10 +4,10 @@
   "description": "PolyTrack and PolyMod packaged as an Android app with Capacitor",
   "private": true,
   "dependencies": {
-    "@capacitor/android": "^8.0.0",
-    "@capacitor/core": "^8.0.0"
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.0.0"
+    "@capacitor/cli": "8.6.3"
   }
 }
