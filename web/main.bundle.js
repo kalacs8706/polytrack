@@ -924,7 +924,7 @@ throw new Error(tr("The edited run did not reach the finish."));
 return Math.max(1,Math.round(res.frames)-1)}
 
 /* ---------- Optimize: pull a track's best run, then tune its moves one by one ---------- */
-Object.assign(DE,{"Optimize":"Optimieren","Track":"Strecke","Goal (s)":"Ziel (s)","Start":"Start","Stop":"Stopp","best":"Bestzeit","goal":"Ziel","improvements":"Verbesserungen","simulations":"Simulationen","runs/min":"Fahrten/min","The optimizer is still running \u2014 press Stop first.":"Der Optimierer l\u00e4uft noch \u2014 dr\u00fccke zuerst Stopp.","Own server":"Eigener Server","Official":"Offiziell","Select a track first.":"W\u00e4hle zuerst eine Strecke.","No track file for this track \u2014 open the track in the game once.":"Keine Streckendatei f\u00fcr diese Strecke \u2014 \u00f6ffne die Strecke einmal im Spiel.","Goal must be above 0 seconds.":"Das Ziel muss \u00fcber 0 Sekunden liegen.","Loading the best run\u2026":"Beste Fahrt wird geladen\u2026","Optimizing\u2026":"Wird optimiert\u2026","Optimization failed: ":"Optimierung fehlgeschlagen: ","Goal reached \u2014 ":"Ziel erreicht \u2014 ","Stopped at ":"Gestoppt bei ","Search finished \u2014 stopped at ":"Suche beendet \u2014 gestoppt bei ","No simulation worker yet \u2014 start a race once, then the game has a physics worker.":"Noch kein Simulations-Worker \u2014 starte einmal ein Rennen, dann hat das Spiel einen Physik-Worker.","This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again.":"Diese Fahrt l\u00e4sst sich mit der aktuell laufenden Physik nicht nachfahren. Setze Autogeschwindigkeit und Grip im Cheats-Tab zur\u00fcck und versuche es erneut.","The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal, when you press Stop, or after it has run through every stage, and leaves the result in the Move editor.":"Der Optimierer l\u00e4dt die schnellste Fahrt der gew\u00e4hlten Rangliste, verschiebt dann einen Eingabe-Wechsel nach dem anderen und simuliert die Fahrt: was schneller macht, bleibt, was langsamer macht oder das Ziel verfehlt, wird zur\u00fcckgenommen. Er stoppt beim Ziel, bei Stopp oder wenn er jede Etappe durchgelaufen ist, und l\u00e4sst das Ergebnis im Fahrt-Editor."});
+Object.assign(DE,{"Optimize":"Optimieren","Track":"Strecke","Goal (s)":"Ziel (s)","Start":"Start","Stop":"Stopp","best":"Bestzeit","goal":"Ziel","improvements":"Verbesserungen","simulations":"Simulationen","runs/min":"Fahrten/min","The optimizer is still running \u2014 press Stop first.":"Der Optimierer l\u00e4uft noch \u2014 dr\u00fccke zuerst Stopp.","Own server":"Eigener Server","Official":"Offiziell","Select a track first.":"W\u00e4hle zuerst eine Strecke.","No track file for this track \u2014 open the track in the game once.":"Keine Streckendatei f\u00fcr diese Strecke \u2014 \u00f6ffne die Strecke einmal im Spiel.","Goal must be above 0 seconds.":"Das Ziel muss \u00fcber 0 Sekunden liegen.","Loading the best run\u2026":"Beste Fahrt wird geladen\u2026","Optimizing\u2026":"Wird optimiert\u2026","Optimization failed: ":"Optimierung fehlgeschlagen: ","Goal reached \u2014 ":"Ziel erreicht \u2014 ","Stopped at ":"Gestoppt bei ","Search finished \u2014 stopped at ":"Suche beendet \u2014 gestoppt bei ","Time limit reached \u2014 stopped at ":"Zeitlimit erreicht \u2014 gestoppt bei ","Time limit (min)":"Zeitlimit (min)","no limit":"kein Limit","The time limit must be 0 or more minutes.":"Das Zeitlimit muss 0 oder mehr Minuten sein.","No simulation worker yet \u2014 start a race once, then the game has a physics worker.":"Noch kein Simulations-Worker \u2014 starte einmal ein Rennen, dann hat das Spiel einen Physik-Worker.","This run does not reproduce with the physics the game is running now. Reset the car speed and grip in the Cheats tab and try again.":"Diese Fahrt l\u00e4sst sich mit der aktuell laufenden Physik nicht nachfahren. Setze Autogeschwindigkeit und Grip im Cheats-Tab zur\u00fcck und versuche es erneut.","The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or the time limit, when you press Stop, or after it has run through every stage, and leaves the result in the Move editor.":"Der Optimierer l\u00e4dt die schnellste Fahrt der gew\u00e4hlten Rangliste, verschiebt dann einen Eingabe-Wechsel nach dem anderen und simuliert die Fahrt: was schneller macht, bleibt, was langsamer macht oder das Ziel verfehlt, wird zur\u00fcckgenommen. Er stoppt beim Ziel oder Zeitlimit, bei Stopp oder wenn er jede Etappe durchgelaufen ist, und l\u00e4sst das Ergebnis im Fahrt-Editor."});
 Object.assign(DE,{"TAS \u2014 checkpoint by checkpoint":"TAS \u2014 Checkpoint f\u00fcr Checkpoint","stored as ":"gespeichert als "," (+0.001 s slack)":" (+0,001 s Puffer)","Simulate and the optimizer store a time 0.001 s slower than they measure, so the server's replay cannot come out faster than the run.":"Simulieren und der Optimierer speichern die Zeit 0,001 s langsamer als gemessen, damit die Pr\u00fcfung des Servers nicht schneller ausf\u00e4llt als die Fahrt.","Finish":"Ziel","The tuned run no longer reaches the finish \u2014 stopped at ":"Die optimierte Fahrt erreicht das Ziel nicht mehr \u2014 gestoppt bei ","Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.":"Checkpoint f\u00fcr Checkpoint: die Fahrt wird in Etappen optimiert \u2014 erst nur die Eingaben bis zum ersten Checkpoint, dann von diesem Ergebnis aus die bis zum zweiten, und so weiter, mit dem Ziel als letzter Etappe. Eine Etappe wird nach dem Frame bewertet, in dem ihr Checkpoint erreicht wird, also darf sie auch Bewegungen behalten, die den Rest der Fahrt langsamer machen."});
 Object.assign(DE,{"Keep equal times":"Gleiche Zeiten behalten","Keep equal times: a change that finishes on exactly the same frame as the run it was tried on is kept instead of undone, so the search can walk sideways at the same time and look for a faster run from there. It simulates more and takes longer.":"Gleiche Zeiten behalten: eine \u00c4nderung, die genau auf demselben Frame endet wie die Fahrt, an der sie getestet wurde, bleibt erhalten statt zur\u00fcckgenommen \u2014 so kann die Suche seitw\u00e4rts auf gleicher Zeit weiterlaufen und von dort eine schnellere Fahrt finden. Sie simuliert dann mehr und braucht l\u00e4nger."});
 Object.assign(DE,{"tested":"getestet","ETA":"Rest","ETA (this pass)":"Rest (dieser Durchlauf)","Next checkpoint":"N\u00e4chster Checkpoint","Skip the rest of this stage and start the next checkpoint.":"Den Rest dieser Etappe \u00fcberspringen und mit dem n\u00e4chsten Checkpoint beginnen.","step":"Schritt","pass":"Durchlauf","moves left":"Bewegungen \u00fcbrig","measuring\u2026":"wird gemessen\u2026","skipping\u2026":"wird \u00fcbersprungen\u2026"});
@@ -1150,6 +1150,9 @@ try{const v=localStorage.getItem("ptOptMode");"algo"!==v&&"ai"!==v&&"both"!==v||
 // so the search can walk sideways and look for a faster run from that other shape.
 let optKeepTies=!1;
 try{optKeepTies="1"===localStorage.getItem("ptOptKeepTies")}catch(e){}
+// How long a search may run, in minutes. 0 means no limit, which is what an empty field means.
+let optLimitMin=0;
+try{const v=Number(localStorage.getItem("ptOptLimitMin"));optLimitMin=isFinite(v)&&v>0?v:0}catch(e){}
 let optTrackId="",optSearch=null;
 // The worker stops at the frame passed as the target, so a try is only run until it is slower
 // than the best so far: a move that makes the run slower (or crashes it) costs no more than
@@ -1212,11 +1215,15 @@ token.sims+=count;
 const now=Date.now(),r=token.rate,dt=now-r.last;
 if(dt>=2e3){const inst=r.n*6e4/dt;r.rate=r.rate?r.rate*.6+inst*.4:inst,r.n=0,r.last=now}
 r.n+=count}
-async function optimizeRun(trackId,goalFrames,onStep,tas){
+async function optimizeRun(trackId,goalFrames,onStep,tas,limitMin){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
 const mode=optMode,ties=!!optKeepTies;
-const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),base:Math.max(1,Math.floor(moveRun.frames)),dead:0,applied:0,goal:goalFrames||0,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,stageSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),base:Math.max(1,Math.floor(moveRun.frames)),dead:0,applied:0,goal:goalFrames||0,limit:limitMin>0?Math.round(limitMin*6e4):0,deadline:limitMin>0?Date.now()+Math.round(limitMin*6e4):0,timedOut:!1,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,stageSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
 optSearch=token;
+// The time limit is checked at every point where the search would take another step, so a
+// search with a limit stops on its own. It stops the way the Stop button does; the report then
+// says the limit was the reason, instead of claiming the player stopped it.
+const halt=()=>{if(!token.stop&&token.deadline&&Date.now()>=token.deadline)token.stop=!0,token.timedOut=!0;return!!(token.stop||token.skip)};
 // The run the editor holds only ever carries a state that was measured end to end, so its time
 // and the moves behind it are always written together.
 let lastGood=null,workers=null,stageStates=[];
@@ -1258,13 +1265,13 @@ const runStage=async function(stage){
 token.busy=!0;
 try{
 for(const step of OPT_STEPS){
-if(token.stop||token.skip)return;
+if(halt())return;
 for(let round=0;round<12;round++){
-if(token.stop||token.skip)return;
+if(halt())return;
 let gain=!1,done=0,total=0;
 for(let j=0;j<ev.length;j++)if(ev[j].f<=stage.frame)total++;
 for(let i=0;i<ev.length;i++){
-if(token.stop||token.skip)return;
+if(halt())return;
 const e=ev[i];
 if(e.f>stage.frame)continue;
 // How far this pass is: the toggles before the stage's frame still to try after this one.
@@ -1373,7 +1380,7 @@ let used=0,quiet=0;
 // every round and the rest of the pool is never reached.
 const tried=Object.create(null);
 for(let round=0;round<40&&used<budget;round++){
-if(token.stop||token.skip)return;
+if(halt())return;
 // Which keys are held where, for every candidate of this round.
 token.aiHeld=heldTable(ev);
 const cap=Math.min(18,budget-used);
@@ -1385,7 +1392,7 @@ props=ranked(props);
 if(props.length>cap)props=props.slice(0,cap);
 let gain=!1;
 for(let pi=0;pi<props.length;pi++){
-if(token.stop||token.skip)return;
+if(halt())return;
 // A copy of the input list, so an added or deleted toggle can be undone exactly.
 const p=props[pi],before=ev.map((x=>({f:x.f,k:x.k,on:!!x.on})));
 for(const ed of p.edits){const e=ev[ed.i];null!=ed.f&&(e.f=ed.f),null!=ed.on&&(e.on=!!ed.on)}
@@ -1432,7 +1439,7 @@ if(quiet>=5&&used>=36)break
 // when the rest of the run comes out slower; the next stage then starts from that result.
 if(!token.met){
 let next=1,guard=0;
-while(!token.stop&&guard++<64){
+while(!halt()&&guard++<64){
 const target=(tas&&token.cp.length>=next)?token.cp[next-1]:null;
 const stage=target?{index:target.index,frame:target.frame}:{index:0,frame:token.open?Math.max(30000,Math.round(token.best*4)):token.best};
 // The run this stage starts from, so a stage whose moves break the rest of the run can be undone.
@@ -1450,7 +1457,7 @@ onStep&&onStep(token,{stageStart:!0,cp:stage.index});
 // The algorithm's share is per stage, so it starts from nothing here.
 token.stageSims=0;
 if("ai"!==mode)await runStage(stage);
-if(!token.stop&&!token.skip&&"algo"!==mode)await runAiStage(stage);
+if(!halt()&&"algo"!==mode)await runAiStage(stage);
 if(token.stop)break;
 // Next checkpoint was pressed: the rest of this stage is dropped, the search goes on.
 if(token.skip)token.skip=!1;
@@ -1572,6 +1579,18 @@ const startBtn=el("button","pt-mini",tr("Start")),stopBtn=el("button","pt-mini",
 startBtn.type="button",stopBtn.type="button",stopBtn.disabled=!0;
 goalRow.appendChild(el("span","pt-label",tr("Goal (s)"))),goalRow.appendChild(goalIn),goalRow.appendChild(startBtn),goalRow.appendChild(stopBtn);
 pane.appendChild(goalRow);
+// How long the search may run. Empty (or 0) means until it runs out of stages; anything else
+// stops it after that many minutes and says so.
+const limRow=el("div","pt-row"),limIn=document.createElement("input");
+limIn.type="number",limIn.id="pt-opt-limit",limIn.className="pt-num",limIn.min="0",limIn.step="1",limIn.style.width="86px";
+limIn.title=tr("Time limit (min)"),limIn.placeholder=tr("no limit"),limIn.value=optLimitMin?String(optLimitMin):"";
+const limLbl=el("label","pt-label",tr("Time limit (min)"));
+limLbl.htmlFor="pt-opt-limit",limLbl.style.cursor="pointer";
+limIn.addEventListener("change",(()=>{
+const v=Number(String(limIn.value||"").trim().replace(",","."));
+optLimitMin=isFinite(v)&&v>0?v:0,limIn.value=optLimitMin?String(optLimitMin):"";
+try{localStorage.setItem("ptOptLimitMin",optLimitMin?String(optLimitMin):"")}catch(e){}}));
+limRow.appendChild(limLbl),limRow.appendChild(limIn),pane.appendChild(limRow);
 const tasRow=el("div","pt-row"),tasIn=document.createElement("input");
 tasIn.type="checkbox",tasIn.id="pt-opt-tas",tasIn.style.marginRight="8px",tasIn.title=tr("TAS \u2014 checkpoint by checkpoint");
 const tasLbl=el("label","pt-label",tr("TAS \u2014 checkpoint by checkpoint"));
@@ -1655,7 +1674,7 @@ if(progEl.textContent!==line)progEl.textContent=line;
 // The stage is drawn only when it can be skipped, so the button never looks live while the
 // run is being re-measured.
 nextBtn.disabled=!(tk===optSearch&&!!tk.busy&&!!tk.stage&&!tk.skip)};
-pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal, when you press Stop, or after it has run through every stage, and leaves the result in the Move editor.")));
+pane.appendChild(el("div","pt-hint",tr("The optimizer loads the fastest run of the selected board, then moves one input toggle at a time and simulates the run: a change that makes it faster is kept, one that makes it slower or stops it finishing is undone. It stops at the goal or the time limit, when you press Stop, or after it has run through every stage, and leaves the result in the Move editor.")));
 pane.appendChild(el("div","pt-hint",tr("The AI pass keeps the algorithm's rules \u2014 every candidate is simulated on the real physics and only a faster run is kept \u2014 but a small neural network, trained online from every simulation in this search, chooses which moves to try and also proposes moves the one-toggle-at-a-time search cannot make: a whole key's toggles moved together, one toggle reversed, a toggle added, or a toggle deleted. Algorithm uses only the original search; AI + Algorithm runs the original passes first, then the AI passes.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint by checkpoint: the run is tuned in stages \u2014 first only the inputs up to the first checkpoint, then from that result the inputs up to the second, and so on, with the finish as the last stage. A stage is scored by the frame its checkpoint is reached on, so it can tune moves that make the rest of the run slower.")));
 pane.appendChild(el("div","pt-hint",tr("Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is undone right there, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.")));
@@ -1674,6 +1693,11 @@ optTrackId=id;
 const raw=String(goalIn.value||"").trim();
 let goal=0;
 if(raw){const g=Math.round(Number(raw)*1e3);if(!isFinite(g)||g<1)return say(tr("Goal must be above 0 seconds."),!0);goal=g}
+// Read at Start too, so a value typed without leaving the field is used as well.
+const lraw=String(limIn.value||"").trim().replace(",",".");
+let limitMin=0;
+if(lraw){const v=Number(lraw);if(!isFinite(v)||v<0)return say(tr("The time limit must be 0 or more minutes."),!0);limitMin=v}
+optLimitMin=limitMin;
 startBtn.disabled=!0,stopBtn.disabled=!1,list.textContent="";
 try{
 if(!moveRun||moveRun.trackId!==id||moveRun.src!==copySrc){say(tr("Loading the best run\u2026"),!0);await loadBestRunFor(id)}
@@ -1706,7 +1730,7 @@ lastSay=now;
 paintTas(tk);
 const secs=Math.max(0,Math.round((now-tk.start)/1e3));
 say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs/min")+" \u00b7 "+tr("best")+" "+fmtTime(tk.best+TIME_MARGIN)+(tk.aiOn&&tk.ai?" \u00b7 AI "+tk.ai.samples:"")+(tk.stages>1?" \u00b7 "+(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish")):"")+(tk.goal?" \u00b7 "+tr("goal")+" "+fmtTime(tk.goal):"")+" \u00b7 "+secs+" s",!0);
-}),!!tasIn.checked);
+}),!!tasIn.checked,limitMin);
 paintTas(token);
 const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
 // What the search actually handed over: the moves still in the run and the time they gained. A
@@ -1715,7 +1739,7 @@ const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
 const kept=token.log.length-(token.dead||0),gain=token.base-(token.best+TIME_MARGIN);
 let same=0;
 for(const e of token.log)if(e.tie&&!e.dead)same++;
-say((token.met?tr("Goal reached \u2014 "):token.open?tr("The tuned run no longer reaches the finish \u2014 stopped at "):token.stop?tr("Stopped at "):tr("Search finished \u2014 stopped at "))+fmtTime(token.best+TIME_MARGIN)+" \u00b7 "+kept+" "+tr("moves kept")+(same?" ("+same+" "+tr("same time")+")":"")+(token.dead?" \u00b7 "+token.dead+" "+tr("discarded"):"")+(gain>0?" \u00b7 +"+gain+" ms":gain<0?" \u00b7 "+gain+" ms":" \u00b7 "+tr("no gain"))+" \u00b7 "+token.sims+" "+tr("simulations")+" \u00b7 "+Math.round(token.sims/(secs/60))+" "+tr("runs/min")+" \u00b7 "+secs+" s",!0);
+say((token.met?tr("Goal reached \u2014 "):token.open?tr("The tuned run no longer reaches the finish \u2014 stopped at "):token.timedOut?tr("Time limit reached \u2014 stopped at "):token.stop?tr("Stopped at "):tr("Search finished \u2014 stopped at "))+fmtTime(token.best+TIME_MARGIN)+" \u00b7 "+kept+" "+tr("moves kept")+(same?" ("+same+" "+tr("same time")+")":"")+(token.dead?" \u00b7 "+token.dead+" "+tr("discarded"):"")+(gain>0?" \u00b7 +"+gain+" ms":gain<0?" \u00b7 "+gain+" ms":" \u00b7 "+tr("no gain"))+" \u00b7 "+token.sims+" "+tr("simulations")+" \u00b7 "+Math.round(token.sims/(secs/60))+" "+tr("runs/min")+" \u00b7 "+secs+" s",!0);
 }catch(err){say(tr("Optimization failed: ")+((err&&err.message)||err),!0)}
 finally{startBtn.disabled=!1,stopBtn.disabled=!0,nextBtn.disabled=!0,paintBest();
 try{tabHooks["Move editor"]&&tabHooks["Move editor"]()}catch(e){}}
@@ -2503,6 +2527,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
