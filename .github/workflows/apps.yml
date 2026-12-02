@@ -81,7 +81,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Collect the game build and add the touch controls
+      - name: Collect the game build
         run: node android-app/prepare.cjs
       - name: Install Capacitor
         working-directory: android-app

@@ -17,6 +17,33 @@ report.push(["landscape","screenOrientation",edit(manifest,(s)=>s.includes("andr
 const styles=path.join(res,"values/styles.xml");
 report.push(["full screen","windowFullscreen",edit(styles,(s)=>s.includes("android:windowFullscreen")?s:s.replace(/(<style name="AppTheme\.NoActionBar"[\s\S]*?)<\/style>/,(m,body)=>body+'        <item name="android:windowFullscreen">true</item>\n        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>\n    </style>'))]);
 
+// Immersive full screen: the status bar and the navigation bar are hidden, and a swipe from an
+// edge brings them back for a moment. The generated MainActivity is replaced by one that does it.
+const appId=JSON.parse(fs.readFileSync(path.join(__dirname,"capacitor.config.json"),"utf8")).appId||"com.polymod.polytrack";
+const activity=path.join(root,"app/src/main/java",appId.split(".").join("/"),"MainActivity.java");
+fs.mkdirSync(path.dirname(activity),{recursive:true});
+fs.writeFileSync(activity,`package ${appId};
+
+import android.os.Bundle;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // The game draws its own UI, so Android's bars stay out of the way.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+}
+`);
+report.push(["full screen","MainActivity hides the system bars",fs.readFileSync(activity,"utf8").includes("WindowInsetsCompat.Type.systemBars()")]);
+
 // Adaptive icons keep the game's blue behind the artwork instead of the template's white.
 const color=path.join(res,"values/ic_launcher_background.xml");
 if(fs.existsSync(color))report.push(["icon colour","ic_launcher_background",edit(color,(s)=>s.replace(/#[0-9A-Fa-f]{6}/,"#28346a"))]);
