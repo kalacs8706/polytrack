@@ -1166,6 +1166,11 @@ try{const v=Number(localStorage.getItem("ptOptLimitMin"));optLimitMin=isFinite(v
 // starts, because it decides the shape of the whole search.
 let optBeam=2;
 try{const v=Math.round(Number(localStorage.getItem("ptOptBeam")));optBeam=isFinite(v)&&v>=1&&v<=8?v:2}catch(e){}
+// TAS only: a checkpoint stage keeps every move that crosses its checkpoint sooner, even when
+// the run it leaves no longer reaches the finish. Off by default; the panel says why it is not
+// recommended.
+let optTasFast=!1;
+try{optTasFast="1"===localStorage.getItem("ptOptTasFast")}catch(e){}
 let optTrackId="",optSearch=null;
 // The worker stops at the frame passed as the target, so a try is only run until it is slower
 // than the best so far: a move that makes the run slower (or crashes it) costs no more than
@@ -1228,10 +1233,10 @@ token.sims+=count;
 const now=Date.now(),r=token.rate,dt=now-r.last;
 if(dt>=2e3){const inst=r.n*6e4/dt;r.rate=r.rate?r.rate*.6+inst*.4:inst,r.n=0,r.last=now}
 r.n+=count}
-async function optimizeRun(trackId,goalFrames,onStep,tas,limitMin){
+async function optimizeRun(trackId,goalFrames,onStep,tas,limitMin,tasFast){
 const ev=moveRun.events.map((e=>({f:e.f,k:e.k,on:!!e.on})));
 const mode=optMode,ties=!!optKeepTies;
-const token={stop:!1,skip:!1,busy:!1,met:!1,beam:1,beamI:0,entry:0,recordEntry:0,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),base:Math.max(1,Math.floor(moveRun.frames)),dead:0,applied:0,goal:goalFrames||0,limit:limitMin>0?Math.round(limitMin*6e4):0,deadline:limitMin>0?Date.now()+Math.round(limitMin*6e4):0,timedOut:!1,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,aiOn:"algo"!==mode,algoSims:0,stageSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
+const token={stop:!1,skip:!1,busy:!1,met:!1,beam:1,beamI:0,entry:0,recordEntry:0,sims:0,tried:0,best:Math.max(1,Math.floor(moveRun.frames)),base:Math.max(1,Math.floor(moveRun.frames)),dead:0,applied:0,goal:goalFrames||0,limit:limitMin>0?Math.round(limitMin*6e4):0,deadline:limitMin>0?Date.now()+Math.round(limitMin*6e4):0,timedOut:!1,start:Date.now(),log:[],rate:{last:Date.now(),n:0,rate:0},cp:[],stage:0,stages:0,open:!1,stageFrame:0,pass:{step:0,round:0,left:0,total:0},mode:mode,ties:ties,tasFast:!!tasFast,aiOn:"algo"!==mode,algoSims:0,stageSims:0,ai:{net:aiNet(),samples:0,magW:[1.8,1.6,1.4,1.2,1,1,1],lastDelta:0}};
 optSearch=token;
 // The time limit is checked at every point where the search would take another step, so a
 // search with a limit stops on its own. It stops the way the Stop button does; the report then
@@ -1345,8 +1350,10 @@ e.f=t.frame;
 // A checkpoint stage keeps only moves the whole run still finishes with (see stillFinishes). A
 // move that breaks the finish is not dropped on that first check: it opens a branch and the next
 // moves are tried from it, because one of them can put the finish back.
-const fin=stage.index?await stillFinishes(stage):1;
-if(stage.index&&!fin){
+// Fast mode does not check whether the run still finishes: the checkpoint split is what it
+// keeps, so a move that crosses the checkpoint sooner stays even when the rest of the run is gone.
+const fin=stage.index&&!token.tasFast?await stillFinishes(stage):0;
+if(stage.index&&!fin&&!token.tasFast){
 // A branch that is already open has to be rewound before this move is judged; with no branch
 // open only this move has to be undone.
 const wasOpen=!!stage.openBase;
@@ -1359,15 +1366,15 @@ continue}}
 const repaired=!!fin&&branchKept(stage);
 // The state the move leaves, with the finish its check measured. Its log row is the one at the
 // current length, kept with it so a rollback can mark exactly the rows after a given state.
-stageStates.push({events:snap(),frames:stage.index?fin:0,frame:results[kept],branch:!fin,logIndex:token.log.length});
-token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:preFrame,cp:stage.index||0,tie:tie,branch:!fin,entry:token.entry});
+stageStates.push({events:snap(),frames:stage.index?fin:0,frame:results[kept],branch:!fin&&!token.tasFast,logIndex:token.log.length});
+token.log.push({frames:results[kept],key:e.k,delta:t.dir*step,from:preFrame,cp:stage.index||0,tie:tie,branch:!fin&&!token.tasFast,entry:token.entry});
 stage.frame=results[kept],token.stageFrame=stage.frame;
 token.aiHeld=heldTable(ev),aiLiveSet(stage.frame,trackAt(token.trackModel,token.cp,stage.frame),token.aiHeld);
 // The finish stage scores the run's own time, so the editor can follow it move by move. A
 // checkpoint stage leaves a run that may not reach the finish any more, so it is written only
 // once the whole thing has been measured again.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
-onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,tie:tie,branch:!fin,repaired:repaired});
+onStep&&onStep(token,{key:e.k,delta:t.dir*step,kept:!0,cp:stage.index||0,frame:stage.frame,tie:tie,branch:!fin&&!token.tasFast,repaired:repaired});
 // A tie keeps the run but does not restart the rounds: the toggles left in this round are
 // tried from the new shape, then the next step goes on from there.
 tie||(gain=!0);
@@ -1459,8 +1466,10 @@ const prev=stage.frame,tie=f===prev;
 // Same rule as the algorithm pass: a move that wins this checkpoint and then stops the run
 // reaching the finish opens a branch the next moves are tried from, instead of being undone at
 // once. Only a branch that never gets the finish back is dropped, whole.
-const fin=stage.index?await stillFinishes(stage):1;
-if(stage.index&&!fin){
+// Fast mode does not check whether the run still finishes: the checkpoint split is what it
+// keeps, so a move that crosses the checkpoint sooner stays even when the rest of the run is gone.
+const fin=stage.index&&!token.tasFast?await stillFinishes(stage):0;
+if(stage.index&&!fin&&!token.tasFast){
 const wasOpen=!!stage.openBase;
 if(!branchOpen(stage,before,prev)){
 const dropped=branchClose(stage);
@@ -1474,15 +1483,15 @@ continue}}
 const repaired=!!fin&&branchKept(stage);
 // The state the move leaves, with the finish its check measured. Its log row is the one at the
 // current length, kept with it so a rollback can mark exactly the rows after a given state.
-stageStates.push({events:snap(),frames:stage.index?fin:0,frame:f,branch:!fin,logIndex:token.log.length});
+stageStates.push({events:snap(),frames:stage.index?fin:0,frame:f,branch:!fin&&!token.tasFast,logIndex:token.log.length});
 stage.frame=f,token.stageFrame=f;
 token.aiHeld=heldTable(ev),aiLiveSet(f,trackAt(token.trackModel,token.cp,f),token.aiHeld);
 // The trajectory just changed, so what failed before is no longer a fact about this run.
 for(const k in tried)delete tried[k];
-token.log.push({frames:f,key:p.key,delta:p.dir*mag.delta,from:prev,cp:stage.index||0,ai:p.kind,tie:tie,branch:!fin,entry:token.entry});
+token.log.push({frames:f,key:p.key,delta:p.dir*mag.delta,from:prev,cp:stage.index||0,ai:p.kind,tie:tie,branch:!fin&&!token.tasFast,entry:token.entry});
 // The finish stage scores the run's own time, so the editor can follow it move by move.
 if(!stage.index)token.best=stage.frame,token.open=!1,apply();
-onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind,tie:tie,branch:!fin,repaired:repaired});
+onStep&&onStep(token,{key:p.key,delta:p.dir*mag.delta,kept:!0,cp:stage.index||0,frame:stage.frame,ai:p.kind,tie:tie,branch:!fin&&!token.tasFast,repaired:repaired});
 gain=!0;
 break}
 ev.length=0;
@@ -1501,7 +1510,9 @@ if(!token.met){
 // The beam: after a checkpoint is tuned, the best K runs that still finish are kept, and the next
 // checkpoint is tuned from each of them. Seeds are worked stage by stage, so the survivors of a
 // round are always compared on the same checkpoint. K=1 is one run through the stages in order.
-const K=Math.max(1,Math.min(8,Math.round(optBeam)||1));
+// The beam is the checkpoint search's shape, so without TAS a search is one run through the
+// finish stage, whatever the slider (hidden while TAS is off) says.
+const K=tas?Math.max(1,Math.min(8,Math.round(optBeam)||1)):1;
 token.beam=K;
 let seeds=[{id:0,slot:0,events:snap(),frames:token.best,cp:token.cp.slice(),open:!!token.open,next:1}],bestRun=null,guard=0,nextId=1;
 while(!halt()&&seeds.length&&guard++<10*(K+1)*(tas?token.cp.length+2:2)){
@@ -1552,6 +1563,10 @@ const cap=Math.max(30000,Math.round(Math.max(token.best,stage.frame)*4));
 const m=await measureEvents(trackId,ev,cap,workers[0]);
 recordSims(token,1);
 if(m&&m.fin){token.best=m.frames,token.cp=m.cp,token.open=!1,apply()}
+// Fast mode keeps the checkpoint split even when the run no longer finishes, so the stage hands
+// its result on as it is: the next stage starts from the checkpoints the run still reaches, and
+// the finish stage is left to put the finish back.
+else if(stage.index&&m&&token.tasFast){token.cp=m.cp.length?m.cp:token.cp,token.open=!0}
 else if(m){
 // A stage is scored by its own checkpoint, so it may keep moves that stop the run reaching the
 // later ones. Going on from that run would leave the finish unreachable: the checkpoint list
@@ -1609,9 +1624,9 @@ let cands;
 if(K<2)cands=[{events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open}];
 else{
 cands=[{events:before.events,frames:before.frames,gate:before.gate,cp:before.cp,open:!!before.open}];
-for(const s of stageStates)if(s.frames>0&&!s.branch)cands.push({events:s.events,frames:s.frames,gate:s.frame,wait:!0});
+for(const s of stageStates)if(token.tasFast?s.frame>0:s.frames>0&&!s.branch)cands.push({events:s.events,frames:s.frames,gate:s.frame,wait:!0});
 cands.push({events:snap(),frames:token.best,gate:stage.frame,cp:token.cp.slice(),open:!!token.open})}
-for(const c of cands)if(!c.open)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,gate:c.gate,cp:c.cp,open:!1,wait:!!c.wait,next:seed.next+1});
+for(const c of cands)if(!c.open||token.tasFast)seeds.push({id:nextId++,slot:seed.slot,events:c.events,frames:c.frames,gate:c.gate,cp:c.cp,open:!!c.open,wait:!!c.wait,next:seed.next+1});
 // Only the K fastest runs of a stage go on: the beam follows the runs that are winning and drops
 // the rest here, instead of tuning them to the end for nothing.
 const groups={};
@@ -1727,19 +1742,31 @@ const v=Number(String(limIn.value||"").trim().replace(",","."));
 optLimitMin=isFinite(v)&&v>0?v:0,limIn.value=optLimitMin?String(optLimitMin):"";
 try{localStorage.setItem("ptOptLimitMin",optLimitMin?String(optLimitMin):"")}catch(e){}}));
 limRow.appendChild(limLbl),limRow.appendChild(limIn),pane.appendChild(limRow);
-const tasRow=el("div","pt-row"),tasIn=document.createElement("input");
-tasIn.type="checkbox",tasIn.id="pt-opt-tas",tasIn.style.marginRight="8px",tasIn.title=tr("TAS \u2014 checkpoint by checkpoint");
-const tasLbl=el("label","pt-label",tr("TAS \u2014 checkpoint by checkpoint"));
-tasLbl.htmlFor="pt-opt-tas",tasLbl.style.cursor="pointer";
-tasRow.appendChild(tasIn),tasRow.appendChild(tasLbl),pane.appendChild(tasRow);
+// The switches use the same On/Off button as the Graphics tab, so the whole panel reads the same
+// instead of mixing system checkboxes with buttons.
+const switchRow=(label,title,get,set)=>{
+const row=el("div","pt-row"),b=el("button","pt-toggle");b.type="button",b.title=title||label;
+const sync=()=>{const on=!!get();b.textContent=tr(on?"On":"Off"),b.classList.toggle("on",on)};
+b.addEventListener("click",(e=>{e.preventDefault(),set(!get()),sync()}));
+row.appendChild(el("span","pt-label",label)),row.appendChild(b),pane.appendChild(row);
+return {row:row,sync:sync}};
+let tasOn=!1;
+switchRow(tr("TAS \u2014 checkpoint by checkpoint"),tr("TAS \u2014 checkpoint by checkpoint"),(()=>tasOn),(v=>{tasOn=v,paintTasUi()}));
+// Only with TAS on: a checkpoint stage then keeps every move that crosses its checkpoint sooner,
+// even when the rest of the run gets slower or stops reaching the finish. The panel says why that
+// is not recommended, and the switch stays hidden while TAS is off.
+const fastSwitch=switchRow(tr("Always keep the fastest checkpoint split"),tr("Always keep the fastest checkpoint split"),(()=>optTasFast),(v=>{optTasFast=v;try{localStorage.setItem("ptOptTasFast",optTasFast?"1":"0")}catch(e){}}));
+const fastHint=el("div","pt-hint",tr("Not recommended \u2014 a checkpoint stage then keeps every move that crosses its checkpoint sooner, even when the rest of the run gets slower or stops reaching the finish. The split gets faster, the overall time can get worse, and the run can be left not finishing; turn it off to undo moves that break the finish."));
+pane.appendChild(fastHint);
 const branchText=()=>tr("Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is kept as a branch, and the next moves are tried from it, because one of them can put the finish back. A branch that has not got the finish back after {n} kept moves is undone, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.").replace("{n}",String(OPT_OPEN_MAX));
 let branchHintEl=null;
 // How many runs survive each checkpoint. It changes the shape of the search rather than what is
 // reported, hence the label, and a search reads it when it starts: 1 is the old search, one run
-// through the stages, and 2 and up follows several runs at once.
+// through the stages, and 2 and up follows several runs at once. Only TAS has checkpoints, so the
+// row is shown with it.
 const beamRow=el("div","pt-row"),beamIn=document.createElement("input"),beamVal=el("span","pt-meta",String(optBeam));
 beamIn.type="range",beamIn.id="pt-opt-beam",beamIn.min="1",beamIn.max="8",beamIn.step="1",beamIn.value=String(optBeam);
-beamIn.style.flex="1",beamIn.style.minWidth="0",beamIn.style.accentColor="#fff";
+beamIn.style.flex="1",beamIn.style.minWidth="0",beamIn.style.accentColor="#7fb6ff";
 beamIn.title=tr("How many runs are kept after every checkpoint. The next checkpoint is tuned from each of them and the best are kept again, until the finish; it multiplies the simulations by this number.");
 const beamLbl=el("label","pt-label",tr("Runs per checkpoint (advanced)"));
 beamLbl.htmlFor="pt-opt-beam",beamLbl.style.cursor="pointer";
@@ -1748,15 +1775,16 @@ beamIn.addEventListener("input",(()=>{
 const v=Math.round(Number(beamIn.value));
 optBeam=isFinite(v)?Math.min(8,Math.max(1,v)):1,beamVal.textContent=String(optBeam);
 try{localStorage.setItem("ptOptBeam",String(optBeam))}catch(e){}}));
-pane.appendChild(el("div","pt-hint",tr("Runs per checkpoint: after a checkpoint's moves are tuned, the fastest runs that still finish are saved \u2014 as many as the slider says \u2014 and the next checkpoint is tuned from each of them. The best of those are saved again, and so on through the last checkpoint and the finish stage, so the search follows several lines of the run at once; the fastest run overall is left in the Move editor. It multiplies the simulations by that number.")));
+const beamHint=el("div","pt-hint",tr("Runs per checkpoint: after a checkpoint's moves are tuned, the fastest runs that still finish are saved \u2014 as many as the slider says \u2014 and the next checkpoint is tuned from each of them. The best of those are saved again, and so on through the last checkpoint and the finish stage, so the search follows several lines of the run at once; the fastest run overall is left in the Move editor. It multiplies the simulations by that number."));
+pane.appendChild(beamHint);
+// The checkpoint controls only apply to the checkpoint search, so they stay out of the way until
+// TAS is switched on.
+function paintTasUi(){
+for(const n of [fastSwitch.row,fastHint,beamRow,beamHint])n.style.display=tasOn?"":"none"}
+paintTasUi();
 // Off by default. On, a candidate that finishes on exactly the same frame as the run it was
 // tried on is kept instead of undone, so the search can move sideways and try from there.
-const tieRow=el("div","pt-row"),tieIn=document.createElement("input");
-tieIn.type="checkbox",tieIn.id="pt-opt-ties",tieIn.style.marginRight="8px",tieIn.checked=!!optKeepTies,tieIn.title=tr("Keep equal times");
-const tieLbl=el("label","pt-label",tr("Keep equal times"));
-tieLbl.htmlFor="pt-opt-ties",tieLbl.style.cursor="pointer";
-tieIn.addEventListener("change",(()=>{optKeepTies=!!tieIn.checked;try{localStorage.setItem("ptOptKeepTies",optKeepTies?"1":"0")}catch(e){}}));
-tieRow.appendChild(tieIn),tieRow.appendChild(tieLbl),pane.appendChild(tieRow);
+switchRow(tr("Keep equal times"),tr("Keep equal times"),(()=>optKeepTies),(v=>{optKeepTies=v;try{localStorage.setItem("ptOptKeepTies",optKeepTies?"1":"0")}catch(e){}}));
 // How the search picks its candidates: the original algorithm, the trained network, or the
 // algorithm first and the network afterwards. The choice is remembered.
 const modeRow=el("div","pt-row"),modeSel=document.createElement("select");
@@ -1914,7 +1942,7 @@ lastSay=now;
 paintTas(tk);
 const secs=Math.max(0,Math.round((now-tk.start)/1e3));
 say(tr("Simulated ")+tk.sims+" \u00b7 "+Math.round(tk.rate.rate||0)+" "+tr("runs/min")+" \u00b7 "+tr("best")+" "+fmtTime(tk.best+TIME_MARGIN)+(tk.aiOn&&tk.ai?" \u00b7 AI "+tk.ai.samples:"")+(tk.stages>1?" \u00b7 "+(tk.stage?"CP "+tk.stage+"/"+(tk.stages-1):tr("Finish")):"")+(tk.goal?" \u00b7 "+tr("goal")+" "+fmtTime(tk.goal):"")+" \u00b7 "+secs+" s",!0);
-}),!!tasIn.checked,limitMin);
+}),tasOn,limitMin,optTasFast);
 paintTas(token);
 const secs=Math.max(1,Math.round((Date.now()-token.start)/1e3));
 // What the search actually handed over: the moves still in the run and the time they gained. A
@@ -1943,8 +1971,8 @@ const o=document.createElement("option");o.value=id,o.textContent=trackLabel(id)
 if(moveRun&&moveRun.trackId&&sel.value!==moveRun.trackId)sel.value=moveRun.trackId;
 optTrackId=sel.value||"",paintBest()};
 paintBest()}
-window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,beam:optSearch.beam,beamI:optSearch.beamI,entry:optSearch.entry,recordEntry:optSearch.recordEntry,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
-Object.assign(DE,{"branch undone":"Zweig verworfen","branch dropped":"Zweig verworfen","Runs per checkpoint (advanced)":"L\u00e4ufe pro Checkpoint (erweitert)","runs per checkpoint":"L\u00e4ufe pro Checkpoint","How many runs are kept after every checkpoint. The next checkpoint is tuned from each of them and the best are kept again, until the finish; it multiplies the simulations by this number.":"Wie viele L\u00e4ufe nach jedem Checkpoint behalten werden. Der n\u00e4chste Checkpoint wird von jedem dieser L\u00e4ufe aus optimiert und wieder die besten behalten, bis zum Ziel; das vervielfacht die Simulationen mit dieser Zahl.","Runs per checkpoint: after a checkpoint's moves are tuned, the fastest runs that still finish are saved \u2014 as many as the slider says \u2014 and the next checkpoint is tuned from each of them. The best of those are saved again, and so on through the last checkpoint and the finish stage, so the search follows several lines of the run at once; the fastest run overall is left in the Move editor. It multiplies the simulations by that number.":"L\u00e4ufe pro Checkpoint: nachdem die Bewegungen eines Checkpoints optimiert sind, werden die schnellsten L\u00e4ufe, die noch ins Ziel kommen, gespeichert \u2014 so viele, wie der Regler sagt \u2014 und der n\u00e4chste Checkpoint wird von jedem dieser L\u00e4ufe aus optimiert. Davon werden wieder die besten gespeichert, und so weiter bis zum letzten Checkpoint und zur Ziel-Etappe; die Suche verfolgt also mehrere Linien der Fahrt gleichzeitig. Der schnellste Lauf insgesamt bleibt im Move-Editor.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is kept as a branch, and the next moves are tried from it, because one of them can put the finish back. A branch that has not got the finish back after {n} kept moves is undone, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt eine Bewegung ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie als Zweig behalten und die n\u00e4chsten Bewegungen von dort aus probiert, weil eine davon das Ziel wieder erreichbar machen kann. Ein Zweig, der das Ziel nach {n} behaltenen Bewegungen noch nicht zur\u00fcckgebracht hat, wird zur\u00fcckgenommen \u2014 die Etappe gibt dann den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","The moves kept on a branch that did not get the finish back were undone, and the stage went on from where the branch started.":"Die Bewegungen eines Zweigs, der das Ziel nicht zur\u00fcckgebracht hat, wurden zur\u00fcckgenommen, und die Etappe lief von dort weiter, wo der Zweig begann.","Won the checkpoint, but the run does not reach the finish from here yet. The search keeps it and tries the next moves from this state; if the finish does not come back soon, the branch is undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht von hier aus das Ziel noch nicht. Die Suche beh\u00e4lt die Bewegung und probiert die n\u00e4chsten von diesem Stand aus; kommt das Ziel nicht bald zur\u00fcck, wird der Zweig zur\u00fcckgenommen.","finish back":"Ziel wieder erreicht","Won the checkpoint but the run no longer finishes, so the move was undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr \u2014 die Bewegung wurde zur\u00fcckgenommen.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is kept as a branch, and the next moves are tried from it, because one of them can put the finish back. A branch that has not got the finish back after 8 kept moves is undone, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt eine Bewegung ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie als Zweig behalten und die n\u00e4chsten Bewegungen von dort aus probiert, weil eine davon das Ziel wieder erreichbar machen kann. Ein Zweig, der das Ziel nach 8 behaltenen Bewegungen noch nicht zur\u00fcckgebracht hat, wird zur\u00fcckgenommen \u2014 die Etappe gibt dann den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","In AI + Algorithm the original pass and the network take turns in every stage: the sweep of the toggles before the checkpoint comes first, then the network's proposals, and the next stage starts a fresh sweep. No stage can use up another stage's simulations, so every part of the track gets searched.":"Bei KI + Algorithmus wechseln sich in jeder Etappe der urspr\u00fcngliche Durchlauf und das Netz ab: zuerst der Durchlauf \u00fcber die Schalter vor dem Checkpoint, dann die Vorschl\u00e4ge des Netzes, und die n\u00e4chste Etappe beginnt mit einem neuen Durchlauf. Keine Etappe kann die Simulationen einer anderen verbrauchen, also wird jeder Teil der Strecke durchsucht.","final check failed":"Schlusspr\u00fcfung fehlgeschlagen","The stage's final measurement did not reach the finish, so the search went back to the last state in this stage that does. Moves after it are dropped, moves before it are in the run.":"Die Schlussmessung der Etappe erreichte das Ziel nicht, also ging die Suche auf den letzten Stand dieser Etappe zur\u00fcck, der es erreicht. Bewegungen danach sind verworfen, die davor sind in der Fahrt.","moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
+window.__ptOptProbe=()=>optSearch?{track:optTrackId,sims:optSearch.sims,best:optSearch.best,goal:optSearch.goal,log:optSearch.log.length,rate:Math.round(optSearch.rate.rate||0),cp:optSearch.cp.length,stage:optSearch.stage,stages:optSearch.stages,open:!!optSearch.open,stageFrame:optSearch.stageFrame,step:optSearch.pass.step,round:optSearch.pass.round,left:optSearch.pass.left,total:optSearch.pass.total,tried:optSearch.tried,busy:!!optSearch.busy,skip:!!optSearch.skip,mode:optSearch.mode,ties:!!optSearch.ties,tasFast:!!optSearch.tasFast,beam:optSearch.beam,beamI:optSearch.beamI,entry:optSearch.entry,recordEntry:optSearch.recordEntry,aiOn:!!optSearch.aiOn,aiSamples:optSearch.ai?optSearch.ai.samples:0,aiLoss:optSearch.ai?+((optSearch.ai.net.loss||0).toFixed(5)):0,aiKind:optSearch.log.length?optSearch.log[optSearch.log.length-1].ai:null,splits:optSearch.cp.map((c=>c.index+":"+c.frame)).join(",")}:null;
+Object.assign(DE,{"Always keep the fastest checkpoint split":"Immer den schnellsten Checkpoint-Split behalten","Not recommended \u2014 a checkpoint stage then keeps every move that crosses its checkpoint sooner, even when the rest of the run gets slower or stops reaching the finish. The split gets faster, the overall time can get worse, and the run can be left not finishing; turn it off to undo moves that break the finish.":"Nicht empfohlen \u2014 eine Checkpoint-Etappe beh\u00e4lt dann jede Bewegung, die ihren Checkpoint fr\u00fcher erreicht, auch wenn der Rest der Fahrt langsamer wird oder das Ziel nicht mehr erreicht. Der Split wird schneller, die Gesamtzeit kann schlechter werden, und die Fahrt kann ohne Ziel enden; ausschalten, um Bewegungen r\u00fcckg\u00e4ngig zu machen, die das Ziel kaputt machen.","branch undone":"Zweig verworfen","branch dropped":"Zweig verworfen","Runs per checkpoint (advanced)":"L\u00e4ufe pro Checkpoint (erweitert)","runs per checkpoint":"L\u00e4ufe pro Checkpoint","How many runs are kept after every checkpoint. The next checkpoint is tuned from each of them and the best are kept again, until the finish; it multiplies the simulations by this number.":"Wie viele L\u00e4ufe nach jedem Checkpoint behalten werden. Der n\u00e4chste Checkpoint wird von jedem dieser L\u00e4ufe aus optimiert und wieder die besten behalten, bis zum Ziel; das vervielfacht die Simulationen mit dieser Zahl.","Runs per checkpoint: after a checkpoint's moves are tuned, the fastest runs that still finish are saved \u2014 as many as the slider says \u2014 and the next checkpoint is tuned from each of them. The best of those are saved again, and so on through the last checkpoint and the finish stage, so the search follows several lines of the run at once; the fastest run overall is left in the Move editor. It multiplies the simulations by that number.":"L\u00e4ufe pro Checkpoint: nachdem die Bewegungen eines Checkpoints optimiert sind, werden die schnellsten L\u00e4ufe, die noch ins Ziel kommen, gespeichert \u2014 so viele, wie der Regler sagt \u2014 und der n\u00e4chste Checkpoint wird von jedem dieser L\u00e4ufe aus optimiert. Davon werden wieder die besten gespeichert, und so weiter bis zum letzten Checkpoint und zur Ziel-Etappe; die Suche verfolgt also mehrere Linien der Fahrt gleichzeitig. Der schnellste Lauf insgesamt bleibt im Move-Editor.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is kept as a branch, and the next moves are tried from it, because one of them can put the finish back. A branch that has not got the finish back after {n} kept moves is undone, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt eine Bewegung ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie als Zweig behalten und die n\u00e4chsten Bewegungen von dort aus probiert, weil eine davon das Ziel wieder erreichbar machen kann. Ein Zweig, der das Ziel nach {n} behaltenen Bewegungen noch nicht zur\u00fcckgebracht hat, wird zur\u00fcckgenommen \u2014 die Etappe gibt dann den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","The moves kept on a branch that did not get the finish back were undone, and the stage went on from where the branch started.":"Die Bewegungen eines Zweigs, der das Ziel nicht zur\u00fcckgebracht hat, wurden zur\u00fcckgenommen, und die Etappe lief von dort weiter, wo der Zweig begann.","Won the checkpoint, but the run does not reach the finish from here yet. The search keeps it and tries the next moves from this state; if the finish does not come back soon, the branch is undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht von hier aus das Ziel noch nicht. Die Suche beh\u00e4lt die Bewegung und probiert die n\u00e4chsten von diesem Stand aus; kommt das Ziel nicht bald zur\u00fcck, wird der Zweig zur\u00fcckgenommen.","finish back":"Ziel wieder erreicht","Won the checkpoint but the run no longer finishes, so the move was undone.":"Gewinnt den Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr \u2014 die Bewegung wurde zur\u00fcckgenommen.","Checkpoint stages check every kept move against the whole run: a move that wins its checkpoint but stops the run reaching the finish is kept as a branch, and the next moves are tried from it, because one of them can put the finish back. A branch that has not got the finish back after 8 kept moves is undone, so the stage gives back the last state that both wins the checkpoint and still finishes. It costs one extra simulation per kept move.":"Checkpoint-Etappen pr\u00fcfen jede behaltene Bewegung an der ganzen Fahrt: gewinnt eine Bewegung ihren Checkpoint, aber die Fahrt erreicht das Ziel nicht mehr, wird sie als Zweig behalten und die n\u00e4chsten Bewegungen von dort aus probiert, weil eine davon das Ziel wieder erreichbar machen kann. Ein Zweig, der das Ziel nach 8 behaltenen Bewegungen noch nicht zur\u00fcckgebracht hat, wird zur\u00fcckgenommen \u2014 die Etappe gibt dann den letzten Stand zur\u00fcck, der den Checkpoint gewinnt und noch ins Ziel kommt. Das kostet eine zus\u00e4tzliche Simulation pro behaltener Bewegung.","In AI + Algorithm the original pass and the network take turns in every stage: the sweep of the toggles before the checkpoint comes first, then the network's proposals, and the next stage starts a fresh sweep. No stage can use up another stage's simulations, so every part of the track gets searched.":"Bei KI + Algorithmus wechseln sich in jeder Etappe der urspr\u00fcngliche Durchlauf und das Netz ab: zuerst der Durchlauf \u00fcber die Schalter vor dem Checkpoint, dann die Vorschl\u00e4ge des Netzes, und die n\u00e4chste Etappe beginnt mit einem neuen Durchlauf. Keine Etappe kann die Simulationen einer anderen verbrauchen, also wird jeder Teil der Strecke durchsucht.","final check failed":"Schlusspr\u00fcfung fehlgeschlagen","The stage's final measurement did not reach the finish, so the search went back to the last state in this stage that does. Moves after it are dropped, moves before it are in the run.":"Die Schlussmessung der Etappe erreichte das Ziel nicht, also ging die Suche auf den letzten Stand dieser Etappe zur\u00fcck, der es erreicht. Bewegungen danach sind verworfen, die davor sind in der Fahrt.","moves kept":"Bewegungen behalten","same time":"gleiche Zeit","discarded":"verworfen","no gain":"kein Gewinn","undone":"zur\u00fcckgenommen","The moves this stage kept were undone: the tuned run no longer reaches the finish.":"Die Bewegungen dieser Etappe wurden zur\u00fcckgenommen: die optimierte Fahrt erreicht das Ziel nicht mehr.","Copy to clipboard":"In die Zwischenablage kopieren","Import":"Importieren","Paste a copied run here":"Kopierte Fahrt hier einf\u00fcgen","Copied to clipboard.":"In die Zwischenablage kopiert.","Could not copy \u2014 the text is in the field, select and copy it.":"Kopieren fehlgeschlagen \u2014 der Text steht im Feld, markiere und kopiere ihn.","That text is not a run.":"Dieser Text ist keine Fahrt.","Imported a run of ":"Fahrt importiert: ","Submit to":"Senden an","Submits to ":"Sendet an ","pasted run":"eingef\u00fcgte Fahrt"});
 // A run as text: enough to rebuild it here or in another browser, and to submit it again.
 function runToText(){
 if(!moveRun)return"";
@@ -2346,8 +2374,8 @@ css.textContent=`#pt-mod-panel{position:fixed;top:50%;left:50%;transform:transla
 #pt-mod-panel .pt-help-h:first-child{margin-top:0}
 #pt-mod-panel .pt-help-p{margin:0 0 5px;font-size:12px;line-height:1.45;opacity:.85}
 #pt-mod-panel .pt-count{font-size:12px;opacity:.8}
-#pt-mod-panel .pt-mini{padding:3px 8px;border:0;border-radius:3px;background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:11px;cursor:pointer}
-#pt-mod-panel .pt-mini:hover{background:rgba(255,255,255,.24)}
+#pt-mod-panel .pt-mini{padding:3px 8px;border:0;border-radius:3px;background:rgba(127,182,255,.2);color:#fff;font:inherit;font-size:11px;cursor:pointer}
+#pt-mod-panel .pt-mini:hover{background:rgba(127,182,255,.34)}
 #pt-mod-panel .pt-frame{width:66px;margin-right:2px;font-size:11px}
 #pt-mod-panel .pt-num{width:92px;padding:3px 6px;border:1px solid rgba(255,255,255,.2);border-radius:3px;background:rgba(0,0,0,.28);color:#fff;font:inherit;font-size:11px;font-variant-numeric:tabular-nums}
 html.pt-touch #pt-mod-panel .pt-frame{width:96px;font-size:15px}
