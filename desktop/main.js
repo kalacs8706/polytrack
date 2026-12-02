@@ -33,7 +33,7 @@ app.on("window-all-closed",(()=>app.quit()));
 app.whenReady().then((async()=>{
 let port;
 try{port=await listen()}catch(err){console.error("could not start the local server:",err);app.quit();return}
-win=new BrowserWindow({width:1280,height:800,minWidth:320,minHeight:200,useContentSize:true,autoHideMenuBar:true,backgroundColor:"#28346a",webPreferences:{backgroundThrottling:false,spellcheck:false}});
+win=new BrowserWindow({width:1280,height:800,minWidth:320,minHeight:200,useContentSize:true,autoHideMenuBar:true,backgroundColor:"#28346a",icon:path.join(__dirname,"icon.png"),webPreferences:{backgroundThrottling:false,spellcheck:false}});
 win.removeMenu();
 // A link in the game opens in the browser instead of replacing the game.
 win.webContents.setWindowOpenHandler((({url})=>{/^https:\/\//.test(url)&&setImmediate((()=>shell.openExternal(url)));return{action:"deny"}}));

@@ -38,7 +38,7 @@ jobs:
       - name: Collect the game build
         run: node desktop/prepare.cjs
       - name: Package it with Electron
-        run: npx --yes @electron/packager desktop PolyTrack --platform=win32 --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --out=release --overwrite --asar
+        run: npx --yes @electron/packager desktop PolyTrack --platform=win32 --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.ico --out=release --overwrite --asar
       - name: Zip it
         run: Compress-Archive -Path release/PolyTrack-win32-x64 -DestinationPath PolyTrack-windows.zip
       - uses: actions/upload-artifact@v4
@@ -58,7 +58,7 @@ jobs:
       - name: Collect the game build
         run: node desktop/prepare.cjs
       - name: Package it with Electron
-        run: npx --yes @electron/packager desktop PolyTrack --platform=linux --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --out=release --overwrite --asar
+        run: npx --yes @electron/packager desktop PolyTrack --platform=linux --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.png --out=release --overwrite --asar
       - name: Keep the executable bit and pack it
         run: |
           chmod +x release/PolyTrack-linux-x64/PolyTrack
@@ -81,18 +81,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Collect the game build
-        run: |
-          mkdir -p android-app/www
-          cp -r web/. android-app/www/
-          rm -rf android-app/www/electron android-app/www/package.json
+      - name: Collect the game build and add the touch controls
+        run: node android-app/prepare.cjs
       - name: Install Capacitor
         working-directory: android-app
         run: npm ci --no-audit --no-fund
       - name: Generate the Android project
         working-directory: android-app
+        run: npx cap add android
+      - name: Make it a landscape, full-screen game with its own icon
+        working-directory: android-app
         run: |
-          npx cap add android
+          node configure.cjs
           npx cap sync android
       - name: Build the APK
         working-directory: android-app/android
