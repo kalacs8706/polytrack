@@ -4,5 +4,10 @@ const fs=require("fs"),path=require("path");
 const from=path.join(__dirname,"..","web"),to=path.join(__dirname,"app");
 fs.rmSync(to,{recursive:true,force:true});
 fs.cpSync(from,to,{recursive:true,filter:(src)=>{const rel=path.relative(from,src).split(path.sep)[0];return rel!=="electron"&&rel!=="package.json"}});
+// The packaged app knows which release it is: the Update tab compares this with GitHub Releases.
+// The platform is passed in by the build job (win32 / linux); a local package names its own.
+const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"utf8"));
+const platform=process.argv[2]||process.platform;
+fs.writeFileSync(path.join(to,"build-info.json"),JSON.stringify({product:"PolyMod",version:String(pkg.version||""),platform:platform,commit:String(process.env.GITHUB_SHA||""),builtAt:new Date().toISOString()},null,2)+"\n");
 const n=fs.readdirSync(to).length;
-console.log("desktop/app: copied "+n+" entries from web/");
+console.log("desktop/app: copied "+n+" entries from web/ ("+platform+", "+String(pkg.version||"?")+")");

@@ -2288,6 +2288,89 @@ allBtn.addEventListener("click",(async e=>{e.preventDefault();
 if(adminToken)refreshSafe();
 }
 
+/* ---------- Update tab: only the packaged desktop and Android builds ---------- */
+// desktop/prepare.cjs and android-app/prepare.cjs write build-info.json into the packaged app, so
+// the web build and the extension (which have none) never show this tab. The check reads the
+// packaged builds from this repository's GitHub Releases, which is where .github/workflows/
+// apps.yml publishes them, and compares the release's commit with the one this app was built from.
+const UPD_REPO="kalacs8706/polytrack",UPD_PAGE="https://github.com/"+UPD_REPO+"/releases";
+let ptBuildInfo=null;
+let updCache=null,updCacheAt=0;
+function loadBuildInfo(){
+return fetch("build-info.json",{cache:"no-store"}).then((function(r){return r.ok?r.json():null})).then((function(d){return d&&"string"==typeof d.platform&&"string"==typeof d.version?d:null})).catch((function(){return null}))}
+function updNums(v){const m=/^v?(\d+)\.(\d+)\.(\d+)(?:-(\d+))?/.exec(String(v||""));return m?[+m[1],+m[2],+m[3],+(m[4]||0)]:null}
+function updCmp(a,b){const x=updNums(a),y=updNums(b);if(!x||!y)return 0;for(let i=0;i<4;i++)if(x[i]!==y[i])return x[i]>y[i]?1:-1;return 0}
+function updAssetFor(rel,platform){
+const want="android"===platform?/\.apk$/i:"linux"===platform?/linux[^/]*\.tar\.gz$/i:/windows[^/]*\.zip$/i;
+for(const a of (rel&&rel.assets)||[])if(want.test(String(a.name||"")))return a;
+return null}
+// A release lists the commit it was built from, so that is exact. A rolling tag (desktop-latest) is
+// rebuilt from main on every push, so a different commit is a different build, but the two cannot
+// be ordered by version; the tab says so instead of guessing which is newer.
+function updVerdict(rel,info){
+const body=String(rel&&rel.body||""),sha=String(info&&info.commit||"");
+if(sha&&body.indexOf(sha)>=0)return"same";
+const tag=String(rel&&rel.tag_name||"");
+if(/^v?\d/.test(tag))return updCmp(tag,info.version)>0?"newer":"older";
+return sha?"unknown":"newer"}
+// Electron sends target=_blank to the system browser (setWindowOpenHandler in desktop/main.js) and
+// Capacitor opens a non-navigation URL in the browser too, so a link is enough on both platforms.
+function openExternal(url){
+try{const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.style.display="none";document.body.appendChild(a),a.click(),a.remove();return}catch(e){}
+try{window.open(url,"_blank")}catch(e){}}
+async function fetchReleases(){
+// GitHub allows 60 unauthenticated calls an hour, so opening the tab again reuses the answer.
+const now=Date.now();
+if(updCache&&now-updCacheAt<3e5)return updCache;
+const res=await fetch("https://api.github.com/repos/"+UPD_REPO+"/releases?per_page=10",{headers:{Accept:"application/vnd.github+json"},cache:"no-store"});
+if(!res.ok)throw new Error("GitHub answered "+res.status);
+const d=await res.json();
+if(!Array.isArray(d))throw new Error(tr("Unexpected answer from GitHub"));
+return updCache=d,updCacheAt=now,d}
+function buildUpdateTab(pane){
+const info=ptBuildInfo||{};
+const status=el("div","pt-status",""),list=el("div","");
+const say=(t,on)=>{status.textContent=t,status.classList.toggle("on",!!on)};
+pane.appendChild(el("div","pt-hint","The desktop and Android builds are published on this repository's releases; this tab asks there for the newest one and compares it with the build you are running."));
+const mine=el("div","pt-count","");
+mine.textContent=tr("This build")+": "+String(info.version||"?")+(info.commit?" \u00b7 "+String(info.commit).slice(0,7):"")+" \u00b7 "+String(info.platform||"?");
+pane.appendChild(mine);
+const checkBtn=el("button","pt-wide","Check for updates");checkBtn.type="button";pane.appendChild(checkBtn);
+const notesBtn=el("button","pt-wide pt-secondary","Open the releases page");notesBtn.type="button";pane.appendChild(notesBtn);
+notesBtn.addEventListener("click",(function(ev){ev.preventDefault();openExternal(UPD_PAGE)}));
+const dlBtn=el("button","pt-wide","Download");dlBtn.type="button";dlBtn.style.display="none";pane.appendChild(dlBtn);
+pane.appendChild(list),pane.appendChild(status);
+async function check(){
+checkBtn.disabled=!0,say(tr("Checking\u2026"),!0),list.textContent="",dlBtn.style.display="none";
+try{
+const rels=await fetchReleases();
+let hit=null;
+for(const r of rels||[])if(r&&!r.draft){const a=updAssetFor(r,info.platform);if(a){hit={rel:r,asset:a};break}}
+if(!hit)return say(tr("No packaged build was found on the releases page."),!0);
+const row=el("div","pt-replay"),top=el("div","pt-rtop");
+top.appendChild(el("span","pt-rname",String(hit.rel.tag_name||"?")));
+top.appendChild(el("span","pt-rtime",String(hit.rel.published_at||hit.rel.created_at||"").slice(0,10)));
+row.appendChild(top);
+row.appendChild(el("div","pt-rmeta",String(hit.asset.name||"")+" \u00b7 "+Math.round((+(hit.asset.size||0))/10485.76)/100+" MB"));
+list.appendChild(row);
+const verdict=updVerdict(hit.rel,info);
+if("same"===verdict)say(tr("You are running the newest packaged build."),!0);
+else if("older"===verdict)say(tr("You are ahead of the newest release."),!0);
+else{
+say("newer"===verdict?tr("A newer build is available."):tr("A different build is on the releases page; it cannot tell which one is newer."),!0);
+dlBtn.textContent=tr("Download")+" "+String(hit.asset.name||"");
+dlBtn.onclick=(function(ev){ev&&ev.preventDefault();openExternal(hit.asset.browser_download_url)});
+dlBtn.style.display=""
+}
+}catch(err){say(tr("Could not reach GitHub: ")+((err&&err.message)||err),!0)}
+finally{checkBtn.disabled=!1}}
+checkBtn.addEventListener("click",(function(ev){ev.preventDefault();check()}));
+// Once per session, the first time the tab is opened.
+let ran=!1;
+tabHooks.Update=function(){if(ran)return;ran=!0,check()};
+}
+Object.assign(DE,{"Update":"Update","Check for updates":"Nach Updates suchen","Open the releases page":"Release-Seite \u00f6ffnen","This build":"Dieser Build","Checking\u2026":"Suche\u2026","You are running the newest packaged build.":"Du hast den neuesten Build.","You are ahead of the newest release.":"Du bist neuer als das letzte Release.","A newer build is available.":"Ein neuerer Build ist verf\u00fcgbar.","A different build is on the releases page; it cannot tell which one is newer.":"Auf der Release-Seite liegt ein anderer Build; welcher neuer ist, l\u00e4sst sich nicht sagen.","No packaged build was found on the releases page.":"Auf der Release-Seite wurde kein fertiger Build gefunden.","Could not reach GitHub: ":"GitHub nicht erreichbar: ","Unexpected answer from GitHub":"Unerwartete Antwort von GitHub","Download":"Herunterladen","The desktop and Android builds are published on this repository's releases; this tab asks there for the newest one and compares it with the build you are running.":"Die Desktop- und Android-Builds erscheinen in den Releases dieses Repositories; dieser Tab fragt dort nach dem neuesten und vergleicht ihn mit dem Build, den du gerade benutzt."});
+
 function ptResumeWork(){playPendingReplay(),resumePendingAuto()}
 if("loading"===document.readyState)document.addEventListener("DOMContentLoaded",ptResumeWork);else setTimeout(ptResumeWork,1200);
 
@@ -2477,6 +2560,8 @@ addTab("HUD",buildHudTab);
 addTab("Graphics",buildGraphicsTab);
 addTab("Cheats",buildCheatsTab);
 if(APIBASE)addTab("Admin",buildAdminTab);
+// Only a packaged build carries build-info.json, so the web build and the extension never see it.
+loadBuildInfo().then((function(info){if(!info)return;ptBuildInfo=info,addTab("Update",buildUpdateTab)}));
 addTab("Help",buildHelpTab);
 addTab("Debug",buildDebugTab);
 // The copy tools stay out of the tab bar, with nothing in the panel pointing at them,

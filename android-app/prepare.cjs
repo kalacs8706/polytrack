@@ -5,6 +5,10 @@ const from=path.join(__dirname,"..","web"),to=path.join(__dirname,"www");
 fs.rmSync(to,{recursive:true,force:true});
 fs.mkdirSync(to,{recursive:true});
 fs.cpSync(from,to,{recursive:true,filter:(src)=>{const rel=path.relative(from,src).split(path.sep)[0];return rel!=="electron"&&rel!=="package.json"}});
+// The APK knows which release it is: the Update tab compares this with GitHub Releases. It can
+// only be updated by installing a new APK, which is why the tab offers the download instead.
+const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"utf8"));
+fs.writeFileSync(path.join(to,"build-info.json"),JSON.stringify({product:"PolyMod",version:String(pkg.version||""),platform:process.argv[2]||"android",commit:String(process.env.GITHUB_SHA||""),builtAt:new Date().toISOString()},null,2)+"\n");
 const index=path.join(to,"index.html");
 console.log("android-app/www: "+fs.readdirSync(to).length+" entries");
 if(!fs.existsSync(index)){console.error("android-app/www has no index.html");process.exit(1)}

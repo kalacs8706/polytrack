@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 22
       - name: Collect the game build
-        run: node desktop/prepare.cjs
+        run: node desktop/prepare.cjs win32
       - name: Package it with Electron
         run: npx --yes @electron/packager desktop PolyTrack --platform=win32 --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.ico --out=release --overwrite --asar
       - name: Zip it
@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: 22
       - name: Collect the game build
-        run: node desktop/prepare.cjs
+        run: node desktop/prepare.cjs linux
       - name: Package it with Electron
         run: npx --yes @electron/packager desktop PolyTrack --platform=linux --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.png --out=release --overwrite --asar
       - name: Keep the executable bit and pack it
@@ -82,7 +82,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Collect the game build
-        run: node android-app/prepare.cjs
+        run: node android-app/prepare.cjs android
       - name: Install Capacitor
         working-directory: android-app
         run: npm ci --no-audit --no-fund
