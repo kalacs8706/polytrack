@@ -2310,9 +2310,14 @@ return null}
 function updVerdict(rel,info){
 const body=String(rel&&rel.body||""),sha=String(info&&info.commit||"");
 if(sha&&body.indexOf(sha)>=0)return"same";
-const tag=String(rel&&rel.tag_name||"");
-if(/^v?\d/.test(tag))return updCmp(tag,info.version)>0?"newer":"older";
-return sha?"unknown":"newer"}
+const tag=String(rel&&rel.tag_name||""),c=/^v?\d/.test(tag)?updCmp(tag,info.version):null;
+const relAt=Date.parse(String(rel&&(rel.published_at||rel.created_at)||""))||0;
+const mineAt=Date.parse(String(info&&info.builtAt||""))||0;
+// This app was packaged after that release, so the release cannot hold anything newer, whatever its
+// tag says: a build from main still carries the last version number until a new tag is cut.
+if(relAt&&mineAt&&relAt<mineAt-6e4)return"older";
+if(null===c)return sha?"unknown":"newer";
+return c>0?"newer":"older"}
 // Electron sends target=_blank to the system browser (setWindowOpenHandler in desktop/main.js) and
 // Capacitor opens a non-navigation URL in the browser too, so a link is enough on both platforms.
 function openExternal(url){
