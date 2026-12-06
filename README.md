@@ -5,8 +5,7 @@ talks to, a browser extension that runs it on the official game page, and toolin
 drive the car.
 
 `mod5.js` is the whole overlay — camera, replays, ghost cars, HUD, graphics and cheat settings,
-leaderboard tools, a move editor, an input optimizer, a trained "brain" that drives the car, and a
-session keeper that rejoins a dropped multiplayer lobby with the invite code you joined with.
+leaderboard tools, a move editor, an input optimizer and a trained "brain" that drives the car.
 It is injected into the game's own bundle, so it runs against the real physics, the real race
 clock and the real leaderboard code rather than reimplementing them.
 
