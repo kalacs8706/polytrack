@@ -481,6 +481,7 @@ para("Replays \u2014 the runs stored for your profile. \u25b6 loads that run's t
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
+para("de"===lang?"Neuverbinden \u2014 h\u00e4lt eine laufende Mehrspieler-Sitzung \u00fcber einen Verbindungsabbruch hinweg und w\u00e4hlt sich mit demselben Einladungscode wieder ein, statt dir einen neuen besorgen zu m\u00fcssen.":"Rejoin \u2014 holds a joined multiplayer session through a dropped connection and dials back in with the same invite code, instead of leaving you to get a new one.");
 para("Debug \u2014 FPS, frame time, draw calls, car position, the track model, the AI's live track/key inputs while an optimize run is going, and Copy diagnostics for bug reports.");
 head("Antialiasing");
 para("Game follows PolyTrack's own Antialiasing setting, so the in-game toggle keeps working. Off and MSAA override the WebGL context and only take effect after restarting the game. SSAA 1.5\u00d7 and 2\u00d7 render larger and downsample, which is instant and can be combined with MSAA. On a weak GPU use SSAA 1.5\u00d7, or leave the render scale near 1.00.");
@@ -488,6 +489,145 @@ head("Before you race");
 para("Cheated runs will not verify. Leaderboard submissions replay your inputs, so a run made with speed or grip changes gets rejected. Use the Cheats tab for practice and reset it before a real attempt.");
 para("Back up your profile before testing anything new. PolyMod stores its settings under ptCamBindings, ptGfx, ptHud, ptCheats, ptPanel and ptSeenHelp.");
 }
+
+/* ---------- Rejoin: keep a joined session through a dropped connection ---------- */
+// Client side only, and it invents no protocol of its own: PolyTrack's multiplayer socket is a
+// signalling channel (the invite handshake, then the WebRTC offer/answer/ICE frames). When it
+// dies the game leaves the lobby, even though the peer connection is often still up. This hands
+// the game a stand-in for that socket which holds the session, dials the server again at once,
+// replays the join frame built from the invite code you used and buffers whatever the game sends
+// meanwhile. A refusal while a retry is in flight is held back, so a retry cannot knock the game
+// out of the lobby; once the retries run out the game gets its usual disconnect.
+const KJ_ON="ptKeepOn",KJ_WIN="ptKeepWin",KJ_CODE="ptKeepCode",KJ_WINDOWS=[10000,30000,60000,300000];
+const kj={on:!0,winMs:30000,code:"",drops:0,rejoins:0,status:"idle",log:[],sock:null};
+try{kj.on="0"!==localStorage.getItem(KJ_ON)}catch(e){}
+try{const w=Number(localStorage.getItem(KJ_WIN));KJ_WINDOWS.indexOf(w)>=0&&(kj.winMs=w)}catch(e){}
+try{kj.code=String(localStorage.getItem(KJ_CODE)||"").toUpperCase()}catch(e){}
+let kjStatusEl=null,kjMetaEl=null,kjCodeEl=null,kjLogEl=null;
+const KJ_TEXT={idle:"no session yet",live:"session live",rejoin:"rejoining\u2026",gone:"connection gone"};
+function kjSave(){try{localStorage.setItem(KJ_ON,kj.on?"1":"0"),localStorage.setItem(KJ_WIN,String(kj.winMs)),kj.code&&localStorage.setItem(KJ_CODE,kj.code)}catch(e){}}
+function kjStamp(at){const d=new Date(at),p=n=>("0"+n).slice(-2);return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds())}
+function kjLog(m){kj.log.push({at:Date.now(),m:String(m)}),kj.log.length>20&&kj.log.shift(),kjPaint()}
+function kjPaint(){
+if(kjStatusEl){kjStatusEl.textContent=tr(KJ_TEXT[kj.status]||KJ_TEXT.idle)}
+if(kjMetaEl)kjMetaEl.textContent=tr("Drops")+": "+kj.drops+" \u00b7 "+tr("Rejoins")+": "+kj.rejoins;
+if(kjCodeEl)kjCodeEl.textContent=kj.code||"\u2014";
+if(kjLogEl){kjLogEl.textContent="";
+if(!kj.log.length)kjLogEl.appendChild(el("div","pt-hint","Nothing has dropped yet."));
+else for(const it of kj.log)kjLogEl.appendChild(el("div","pt-hint",kjStamp(it.at)+"  "+it.m))}}
+// A stand-in for one multiplayer socket. Own properties shadow the wrapped class, so the game
+// sees the surface it uses (readyState, addEventListener, on* handlers, send, close) and never a
+// close it did not ask for.
+function kjWrap(Raw,url){
+const sock={url:String(url||""),readyState:0,binaryType:"blob",bufferedAmount:0,extensions:"",protocol:"",onopen:null,onmessage:null,onclose:null,onerror:null};
+try{Object.setPrototypeOf(sock,Raw.prototype)}catch(e){}
+const L={open:[],message:[],close:[],error:[]};
+const role=/multiplayer\/join/i.test(sock.url)?"guest":"host";
+let inner=null,join=null,queue=[],tries=0,timer=null,settle=null,dead=!1,gameClosed=!1,live=!1,held=!1,since=0,lastErr="";
+const fire=(t,data)=>{const ev={type:t,data:data,target:sock},own=sock["on"+t];
+if("function"==typeof own){try{own.call(sock,ev)}catch(e){}}
+for(const f of L[t].slice()){try{f.call(sock,ev)}catch(e){}}};
+const rawSend=d=>{try{inner&&1===inner.readyState&&inner.send(d)}catch(e){}};
+const rawClose=()=>{try{inner&&inner.close()}catch(e){}};
+const giveUp=()=>{
+if(dead)return;
+held=!1,tries=0,settle&&(clearTimeout(settle),settle=null),kj.status="gone",dead=!0,sock.readyState=3,kjLog("stopped retrying");
+const held0=lastErr;lastErr="";
+held0&&fire("message",held0),fire("close")};
+const schedule=()=>{
+if(timer)return;
+const waited=since?Date.now()-since:0;
+if(!kj.on||waited>kj.winMs)return giveUp();
+const wait=tries<=1?0:Math.min(2000,200*Math.pow(2,Math.min(tries-2,4)));
+timer=setTimeout((()=>{timer=null,dial()}),wait)};
+const onInnerClose=()=>{
+if(dead||gameClosed)return;
+// A host's room cannot be re-created with the same code, so a host gets the close through.
+if("host"===role){kjLog("host socket closed"),dead=!0,sock.readyState=3,fire("close");return}
+if(!join)return giveUp();
+if(!held){held=!0,since=Date.now(),tries=0,kj.drops++,kj.status="rejoin",kj.sock=sock,kjLog("dropped \u2014 rejoining "+kj.code)}
+tries++,schedule()};
+const dial=()=>{
+if(dead||gameClosed)return;
+let s=null;
+try{s=new Raw(sock.url)}catch(e){return schedule()}
+inner=s;
+try{
+s.addEventListener("open",(()=>{
+if(dead||gameClosed)return;
+const first=!live;
+live=!0,sock.readyState=1;
+if(first)return kj.status="live",fire("open"),void 0;
+// The relay needs an offer before it gives out a session again, so the join frame goes first.
+join&&rawSend(join);
+const q=queue;queue=[];
+for(const d of q)rawSend(d);
+// Still on trial: a refusal arrives as a message, so the session only counts as back once
+// the server has said something, or once the handshake has had time to finish quietly.
+settle&&clearTimeout(settle);
+settle=setTimeout((()=>{settle=null,held&&(held=!1,tries=0,since=0,kj.status="live",kjLog("rejoined (quiet)"))}),4000)}));
+s.addEventListener("message",(ev=>{
+if(dead)return;
+const d=ev&&ev.data;
+// While a rejoin is in flight a refusal means the retry failed, not that the session ended.
+if(held&&"string"==typeof d&&-1!==d.indexOf('"error"')){lastErr=d;return}
+if(held)held=!1,tries=0,since=0,settle&&(clearTimeout(settle),settle=null),kj.rejoins++,kj.status="live",kjLog("rejoined");
+fire("message",d)}));
+s.addEventListener("error",(()=>{}));
+s.addEventListener("close",onInnerClose)
+}catch(e){schedule()}};
+sock.addEventListener=(t,f)=>{const a=L[t];a&&a.indexOf(f)<0&&a.push(f)};
+sock.removeEventListener=(t,f)=>{const a=L[t];if(a){const i=a.indexOf(f);i>=0&&a.splice(i,1)}};
+sock.send=d=>{
+if(gameClosed)return;
+if("guest"===role&&!join&&"string"==typeof d){
+try{const m=JSON.parse(d);if(m&&"object"==typeof m&&"string"==typeof m.inviteCode&&m.inviteCode){join=d,kj.code=m.inviteCode.toUpperCase(),kjSave(),kjLog("invite "+kj.code)}}catch(e){}}
+if(inner&&1===inner.readyState)rawSend(d);else queue.length<300&&queue.push(d)};
+sock.close=()=>{
+if(gameClosed)return;
+gameClosed=!0,dead=!0,timer&&(clearTimeout(timer),timer=null),settle&&(clearTimeout(settle),settle=null),queue=[];
+const wasOpen=1===sock.readyState||0===sock.readyState;
+rawClose(),wasOpen&&(sock.readyState=3,fire("close"))};
+setTimeout(dial,0);
+return sock}
+function kjCtor(Raw){
+if(!Raw||Raw.__ptKeep)return null;
+function Keeper(url){const s=String(url||"");return /multiplayer\/(host|join)/i.test(s)?kjWrap(Raw,s):new Raw(url)}
+try{Object.setPrototypeOf(Keeper,Raw),Keeper.prototype=Raw.prototype}catch(e){}
+for(const k of ["CONNECTING","OPEN","CLOSING","CLOSED"])try{Keeper[k]=Raw[k]}catch(e){}
+return Keeper.__ptKeep=1,Keeper}
+// The site and app builds speak through the relay shim, which is installed right after this
+// file, so the second pass catches it; the extension talks to PolyTrack's own server directly.
+function kjInstall(){
+try{const W=window.WebSocket,K=W&&kjCtor(W);K&&(window.WebSocket=K)}catch(e){}
+try{const P=window.__ptWS,K=P&&kjCtor(P);K&&(window.__ptWS=K)}catch(e){}}
+kjInstall(),setTimeout(kjInstall,0);
+window.__ptKeepStat=()=>({on:kj.on,status:kj.status,code:kj.code,drops:kj.drops,rejoins:kj.rejoins,windowMs:kj.winMs,log:kj.log.slice(-8)});
+Object.assign(DE,{"Rejoin":"Neuverbinden","Keep the connection open":"Verbindung offen halten","Rejoin window":"Rejoin-Fenster","Invite code":"Einladungscode","Copy code":"Code kopieren","Copied":"Kopiert","Copy failed":"Kopieren fehlgeschlagen","Drops":"Abbr\u00fcche","Rejoins":"Rejoins","no session yet":"noch keine Sitzung","session live":"Sitzung aktiv","rejoining\u2026":"verbinde neu\u2026","connection gone":"Verbindung weg","Log":"Protokoll","Nothing has dropped yet.":"Noch nichts abgebrochen."});
+function buildRejoinTab(pane){
+const row=el("div","pt-row"),tgl=el("button","pt-toggle");tgl.type="button";
+const syncTgl=()=>{tgl.textContent=tr(kj.on?"On":"Off"),tgl.classList.toggle("on",kj.on)};
+tgl.addEventListener("click",(e=>{e.preventDefault(),kj.on=!kj.on,kjSave(),syncTgl(),kjLog(kj.on?"keeper on":"keeper off")}));
+row.appendChild(el("span","pt-label","Keep the connection open")),row.appendChild(tgl),pane.appendChild(row);
+const wrow=el("div","pt-row");wrow.appendChild(el("span","pt-label","Rejoin window"));
+const sel=document.createElement("select");sel.className="pt-num";
+for(const ms of KJ_WINDOWS){const o=document.createElement("option");o.value=String(ms),o.textContent=ms<60000?ms/1000+" s":ms/60000+" min",sel.appendChild(o)}
+sel.value=String(kj.winMs);
+sel.addEventListener("change",(()=>{const v=Number(sel.value);KJ_WINDOWS.indexOf(v)>=0&&(kj.winMs=v,kjSave())}));
+wrow.appendChild(sel),pane.appendChild(wrow);
+const crow=el("div","pt-row");crow.appendChild(el("span","pt-label","Invite code"));
+kjCodeEl=el("span","pt-meta","\u2014"),crow.appendChild(kjCodeEl),pane.appendChild(crow);
+const copy=el("button","pt-wide pt-secondary","Copy code");copy.type="button";
+copy.addEventListener("click",(e=>{e.preventDefault();
+if(!kj.code)return;
+try{navigator.clipboard.writeText(kj.code).then((()=>{copy.textContent=tr("Copied")}),(function(){copy.textContent=tr("Copy failed")}))}catch(err){copy.textContent=tr("Copy failed")}}));
+pane.appendChild(copy);
+kjStatusEl=el("div","pt-status",""),pane.appendChild(kjStatusEl);
+kjMetaEl=el("div","pt-meta",""),pane.appendChild(kjMetaEl);
+pane.appendChild(el("div","pt-help-h","Log"));
+kjLogEl=el("div","pt-list",""),pane.appendChild(kjLogEl);
+pane.appendChild(el("div","pt-hint","The game drops out of a lobby the moment its signalling socket closes, even when the peer connection is still fine. With this on, PolyMod keeps the game on the session, dials the server again immediately, replays the invite code you joined with and holds back whatever the server refuses in the meantime \u2014 so a network blip or a kick costs about a second instead of a fresh invite. A dead room (the host left, or the invite expired) still ends in the usual disconnect once the window runs out. It starts working from the next multiplayer connection you open. Client side only: nothing goes to the server except the game's own join message."));
+localizeTitles(pane),syncTgl(),kjPaint()}
 
 /* ---------- cheats: apply, admin, leaderboard cheat badges ---------- */
 const APIBASE=(function(){try{return String(window.__ptMPBase||"").replace(/\/+$/,"")}catch(e){return""}})();
@@ -2564,6 +2704,7 @@ addTab("Brain",buildBrainTab);
 addTab("HUD",buildHudTab);
 addTab("Graphics",buildGraphicsTab);
 addTab("Cheats",buildCheatsTab);
+addTab("Rejoin",buildRejoinTab);
 if(APIBASE)addTab("Admin",buildAdminTab);
 // Only a packaged build carries build-info.json, so the web build and the extension never see it.
 loadBuildInfo().then((function(info){if(!info)return;ptBuildInfo=info,addTab("Update",buildUpdateTab)}));
