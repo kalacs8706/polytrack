@@ -49,6 +49,26 @@ The site is static: Render serves `web/` as-is, with a `Content-Type` rule for t
 physics module. The API is a separate Worker (`server/index.js`), and the brain store is
 `server/brain.js`; both are deployed with `wrangler`. Nothing needs a build step at serve time.
 
+## Building the apps
+
+Both wrappers package the static build in `web/`, so whatever `web/` contains is what ships.
+
+```sh
+node desktop/build.cjs      # release/PolyTrack-win32-x64 or release/PolyTrack-linux-x64
+node android-app/build.cjs  # PolyTrack-android.apk (needs a JDK 21 and the Android SDK)
+```
+
+`desktop/build.cjs` stages `web/` into `desktop/app` and runs `@electron/packager` for this
+machine — pass `win32` or `linux` to build for one on purpose. `android-app/build.cjs` stages
+`www/`, installs Capacitor if needed, generates the Android project on its first run, applies
+`configure.cjs` and lets Gradle build the debug APK. `.github/workflows/apps.yml` runs the same
+steps.
+
+Both apps keep the game's `localStorage` — accounts, settings and saved runs — on the device. The
+desktop app serves the build from a fixed port (47547) so the page origin, and with it the saved
+data, is the same on every launch; the Android WebView is pinned to `https://localhost` for the
+same reason.
+
 ## Training a brain
 
 The brain learns from one run you drove: clone that run's inputs, then keep driving and keep

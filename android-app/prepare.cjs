@@ -1,5 +1,7 @@
 // Copies the game's static build into android-app/www, which is what Capacitor puts in the APK.
 // The desktop entry that comes with the build is left out: Capacitor is the entry on Android.
+// The WebView serves it from https://localhost (pinned in capacitor.config.json), so the game's
+// localStorage - accounts, settings, saved runs - is the same store on every launch.
 const fs=require("fs"),path=require("path");
 const from=path.join(__dirname,"..","web"),to=path.join(__dirname,"www");
 fs.rmSync(to,{recursive:true,force:true});
