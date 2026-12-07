@@ -83,6 +83,14 @@ machine — pass `win32` or `linux` to build for one on purpose. `android-app/bu
 `configure.cjs` and lets Gradle build the debug APK. `.github/workflows/apps.yml` runs the same
 steps.
 
+Every desktop archive carries `update.sh` beside the game. It updates that copy in place with
+nothing to answer: it reads the newest release from GitHub, downloads the archive for its
+platform, checks it is really that archive, and swaps the files, keeping the script itself. The
+saved data is untouched, because both apps keep it outside the game folder. `./update.sh` takes
+the newest release, `./update.sh v0.6.3-7` a specific tag, and `POLYMOD_REPO=you/fork ./update.sh`
+another repo. Close the game first — on Windows a running `PolyTrack.exe` cannot be replaced — and
+run the Windows one with Git Bash, since Windows cannot start a `.sh` on its own.
+
 Both apps keep the game's `localStorage` — accounts, settings and saved runs — on the device. The
 desktop app serves the build from a fixed port (47547) so the page origin, and with it the saved
 data, is the same on every launch; the Android WebView is pinned to `https://localhost` for the

@@ -1,0 +1,3 @@
+# The updater ships inside the Windows zip and the Linux tarball, and a CRLF shebang stops it
+# from running on either, so shell scripts are always checked out with LF.
+*.sh text eol=lf

@@ -44,6 +44,8 @@ jobs:
         run: node desktop/prepare.cjs win32
       - name: Package it with Electron
         run: npx --yes @electron/packager desktop PolyTrack --platform=win32 --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.ico --out=release --overwrite --asar
+      - name: Put the updater in the archive
+        run: Copy-Item desktop/update.sh release/PolyTrack-win32-x64/update.sh
       - name: Zip it
         run: Compress-Archive -Path release/PolyTrack-win32-x64 -DestinationPath PolyTrack-windows.zip
       - uses: actions/upload-artifact@v4
@@ -64,9 +66,10 @@ jobs:
         run: node desktop/prepare.cjs linux
       - name: Package it with Electron
         run: npx --yes @electron/packager desktop PolyTrack --platform=linux --arch=x64 --electron-version=${{ env.ELECTRON_VERSION }} --icon=desktop/icon.png --out=release --overwrite --asar
-      - name: Keep the executable bit and pack it
+      - name: Keep the executable bits, add the updater and pack it
         run: |
-          chmod +x release/PolyTrack-linux-x64/PolyTrack
+          cp desktop/update.sh release/PolyTrack-linux-x64/update.sh
+          chmod +x release/PolyTrack-linux-x64/PolyTrack release/PolyTrack-linux-x64/update.sh
           tar -czf PolyTrack-linux.tar.gz -C release PolyTrack-linux-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -165,6 +168,10 @@ jobs:
             | `PolyTrack-windows.zip` | Unpack it and run `PolyTrack.exe`. |
             | `PolyTrack-linux.tar.gz` | Unpack it and run `./PolyTrack`. |
             | `PolyTrack-android.apk` | Debug-signed, so sideload it (it is not a Play Store upload). |
+
+            Both desktop archives also carry `update.sh` beside the game: run it (`./update.sh`,
+            or `bash update.sh` on Windows) and that copy updates itself from the newest release
+            with nothing to answer.
 
             The Windows and Linux builds are not code-signed, so the system will warn about an
             unknown publisher. If Linux refuses to start with a sandbox error, either run it as
