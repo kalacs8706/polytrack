@@ -499,22 +499,60 @@ const OFFICIAL_BASE="https://vps.kodub.com";
 const BOARDKEY="ptBoardSrc",COPYSRCKEY="ptCopySrc";
 // The mod reads one leaderboard at a time: "public" is PolyTrack's own board, "private" is
 // this project's self-hosted server. PolyTrack's API only answers its own game origin (a
-// foreign origin gets 403), so the public board is only usable where the game itself is
-// official, which is where the browser extension puts the mod; the web build stays on its
-// own server.
+// foreign origin gets 403), so on the web build the switch has nothing to read and stays out
+// of the panel. The browser extension runs on the official page itself, and the desktop and
+// Android apps name a way in through __ptOfficialBase: desktop points it at its own
+// /pt-official route (its server forwards the request, see desktop/official.cjs), Android at
+// the API itself (CapacitorHttp asks it from the native layer, where the origin check does
+// not exist).
 const ON_OFFICIAL=/^app-polytrack\.kodub\.com$/i.test(location.hostname);
-const BOARD_SWITCH=ON_OFFICIAL&&!!APIBASE;
+const PUBLIC_FLAG=(function(){try{return String(window.__ptOfficialBase||"").replace(/\/+$/,"")}catch(e){return""}})();
+const NATIVE_HTTP=(function(){try{
+const c=window.Capacitor;if(!c)return null;
+// The plugin accessor is there once the native plugin answered; nativePromise is the same
+// call one level lower and is always part of the bridge.
+const p=c.Plugins&&c.Plugins.CapacitorHttp;
+if(p&&p.request)return function(o){return p.request(o)};
+if(c.nativePromise)return function(o){return c.nativePromise("CapacitorHttp","request",o)};
+return null}catch(e){return null}})();
+const PUBLIC_HOME=PUBLIC_FLAG||OFFICIAL_BASE;
+// A direct API base only works with the native request path below; the app's own route needs
+// nothing extra, because it is the same origin as the page.
+const CAN_PUBLIC=ON_OFFICIAL||(!!PUBLIC_FLAG&&(PUBLIC_FLAG!==OFFICIAL_BASE||!!NATIVE_HTTP));
+const BOARD_SWITCH=CAN_PUBLIC&&!!APIBASE;
 let boardSrc=ON_OFFICIAL?"public":"private";
+// Android: the app's WebView is https://localhost and PolyTrack's API refuses every browser
+// origin but its own, so the public board is sent through CapacitorHttp instead, which asks
+// from the native layer. Only the public board's own URLs are diverted: the game's files, its
+// physics worker and the self-hosted API keep using the normal fetch, and desktop never
+// installs this at all (it has no native bridge and its requests are same-origin).
+(function(){try{
+if(!NATIVE_HTTP||!PUBLIC_FLAG||window.fetch.__ptPublic)return;
+const orig=window.fetch,home=PUBLIC_HOME;
+const text=function(d){return null==d?"":"string"==typeof d?d:JSON.stringify(d)};
+window.fetch=function(input,opt){
+const url="string"==typeof input?input:String((input&&input.url)||"");
+if(0!==url.indexOf(home))return orig.call(window,input,opt);
+const o=opt||{},headers={};
+try{const h=o.headers||{};if(h.forEach)h.forEach((v,k)=>{headers[k]=v});else for(const k in h)headers[k]=h[k]}catch(e){}
+const req={url:url,method:String(o.method||"GET").toUpperCase(),headers:headers};
+if(null!=o.body)req.data=text(o.body),req.dataType="string";
+return NATIVE_HTTP(req).then((function(r){
+const h=new Headers(),ct=r.headers&&(r.headers["content-type"]||r.headers["Content-Type"]);
+h.set("content-type",ct||"application/json");
+return new Response(text(r.data),{status:r.status||200,statusText:"",headers:h})}))};
+window.fetch.__ptPublic=1;
+}catch(e){}})();
 try{
 // ptCopySrc is what the older board buttons stored, so an existing choice still counts.
 const old=localStorage.getItem(COPYSRCKEY),stored=localStorage.getItem(BOARDKEY);
 if("official"===old)boardSrc="public";else if("mine"===old)boardSrc="private";
 if("public"===stored||"private"===stored)boardSrc=stored}catch(e){}
-if("public"===boardSrc&&!ON_OFFICIAL)boardSrc="private";
+if("public"===boardSrc&&!CAN_PUBLIC)boardSrc="private";
 // copySrc is the older spelling ("official"/"mine") the copy and move-editor code still uses.
 let copySrc="public"===boardSrc?"official":"mine";
 const boardHooks=new Set();
-const copyBase=()=>"public"===boardSrc?OFFICIAL_BASE:APIBASE;
+const copyBase=()=>"public"===boardSrc?PUBLIC_HOME:APIBASE;
 const copyBoard=()=>"public"===boardSrc?"Public":"Private";
 // One switch for every board read: the leaderboard badges, the Copy run list and the Move
 // editor all ask copyBase(), so they have to agree on which board that is.
@@ -704,7 +742,7 @@ function buildCopyTab(pane){
 if(!APIBASE){pane.appendChild(el("div","pt-hint","The copy tool needs the self-hosted server (web build only)."));return}
 const head=el("div","pt-row"),count=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini","Refresh");
 rfr.type="button",head.appendChild(count),head.appendChild(rfr),pane.appendChild(head);
-if(ON_OFFICIAL){
+if(BOARD_SWITCH){
 const srcRow=el("div","pt-row"),srcLbl=el("span","pt-label",tr("Board:"));
 srcRow.appendChild(srcLbl);
 const srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button";b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setBoard("official"===value?"public":"private"),say("",!1),paint()}));return [b,value]}));
@@ -1717,7 +1755,7 @@ optTrackId=sel.value||"";
 const trackRow=el("div","pt-row");
 trackRow.appendChild(el("span","pt-label",tr("Track"))),trackRow.appendChild(sel),pane.appendChild(trackRow);
 let refreshSrc=null;
-if(ON_OFFICIAL){
+if(BOARD_SWITCH){
 const srcRow=el("div","pt-row"),srcBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button",b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(copySrc===value)return;setBoard("official"===value?"public":"private"),say("",!1)}));return [b,value]}));
 srcRow.appendChild(el("span","pt-label",tr("Board:")));
 for(const [b] of srcBtns)srcRow.appendChild(b);
@@ -2199,7 +2237,7 @@ body.set("recording",encodeMoves(moveRun.events));
 // speed/grip are the self-hosted server's own fields; the official API does not take them.
 if("official"!==submitSrc){body.set("speed",String(Math.max(1,+(moveRun.cheatSpeed)||1)));
 body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));}
-const res=await fetch(("official"===submitSrc?OFFICIAL_BASE:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
+const res=await fetch(("official"===submitSrc?PUBLIC_HOME:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
 if(!res.ok)throw new Error("http "+res.status);
 say(tr("Submitted ")+fmtTime(moveRun.frames)+" \u2014 "+tr("Reopen the leaderboard to see it."),!0)}catch(err){say(tr("Submit failed: ")+((err&&err.message)||err),!0)}finally{sub.disabled=!1}}));
 copyBtn.addEventListener("click",(async e=>{e.preventDefault();

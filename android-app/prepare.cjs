@@ -14,3 +14,9 @@ fs.writeFileSync(path.join(to,"build-info.json"),JSON.stringify({product:"PolyMo
 const index=path.join(to,"index.html");
 console.log("android-app/www: "+fs.readdirSync(to).length+" entries");
 if(!fs.existsSync(index)){console.error("android-app/www has no index.html");process.exit(1)}
+// The mod reads PolyTrack's public leaderboard here too: the flag names the API, and the mod
+// asks it through CapacitorHttp, which sends the request from the native layer instead of the
+// WebView's https://localhost origin that the API refuses.
+const html=fs.readFileSync(index,"utf8");
+if(!html.includes("__ptOfficialBase"))fs.writeFileSync(index,html.replace(/<head[^>]*>/i,(m)=>m+'<script>window.__ptOfficialBase="https://vps.kodub.com";</script>'));
+if(!fs.readFileSync(index,"utf8").includes("__ptOfficialBase")){console.error("index.html: head not found");process.exit(1)}

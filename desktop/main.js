@@ -3,7 +3,7 @@
 // file:// page is not allowed to do. Everything it needs is in ./app (the build, copied there by
 // prepare.cjs before packaging).
 const {app,BrowserWindow,shell}=require("electron");
-const http=require("http"),fs=require("fs"),path=require("path");
+const http=require("http"),fs=require("fs"),path=require("path"),official=require("./official");
 const ROOT=path.join(__dirname,"app");
 const MIME={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".json":"application/json",".wasm":"application/wasm",".css":"text/css",".map":"application/json",".svg":"image/svg+xml",".png":"image/png",".glb":"model/gltf-binary",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".mp3":"audio/mpeg",".ogg":"audio/ogg",".wav":"audio/wav",".bin":"application/octet-stream"};
 const server=http.createServer((req,res)=>{
@@ -11,6 +11,8 @@ try{
 // Only the path is used, and it is resolved against the build directory: nothing outside it is
 // ever served.
 const url=decodeURIComponent((req.url||"/").split("?")[0].split("#")[0]);
+// The public leaderboard: the page asks its own origin and official.cjs forwards it.
+if(0===(req.url||"").indexOf(official.PREFIX+"/")){official.handle(req,res);return}
 let file=path.resolve(ROOT,"."+url);
 if(file!==ROOT&&!file.startsWith(ROOT+path.sep)){res.writeHead(403,{"Content-Type":"text/plain"});return res.end("forbidden")}
 if(url.endsWith("/"))file=path.join(file,"index.html");

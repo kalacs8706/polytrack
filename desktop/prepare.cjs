@@ -9,5 +9,12 @@ fs.cpSync(from,to,{recursive:true,filter:(src)=>{const rel=path.relative(from,sr
 const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"utf8"));
 const platform=process.argv[2]||process.platform;
 fs.writeFileSync(path.join(to,"build-info.json"),JSON.stringify({product:"PolyMod",version:String(pkg.version||""),platform:platform,commit:String(process.env.GITHUB_SHA||""),builtAt:new Date().toISOString()},null,2)+"\n");
+// The mod reads PolyTrack's public leaderboard through this app's own /pt-official route (see
+// official.cjs), and this flag is how it learns where that board is. The web build has no flag,
+// so it keeps its switch out of the panel.
+const index=path.join(to,"index.html"),flag='<script>window.__ptOfficialBase="/pt-official";</script>';
+const html=fs.readFileSync(index,"utf8");
+if(!html.includes("__ptOfficialBase"))fs.writeFileSync(index,html.replace(/<head[^>]*>/i,(m)=>m+flag));
+if(!fs.readFileSync(index,"utf8").includes("__ptOfficialBase"))throw new Error("index.html: head not found");
 const n=fs.readdirSync(to).length;
 console.log("desktop/app: copied "+n+" entries from web/ ("+platform+", "+String(pkg.version||"?")+")");

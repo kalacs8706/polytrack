@@ -27,8 +27,17 @@ clock and the real leaderboard code rather than reimplementing them.
 The header button switches which leaderboard the mod reads — **Public** (PolyTrack's own board)
 or **Private** (the self-hosted server). It covers the cheat badges and autopilot buttons on the
 game's leaderboard, the Copy run list and the Move editor's board, so they cannot disagree about
-where a row came from. The official API only answers its own game origin, so the switch appears
-where the mod runs on the official page (the extension); the web build stays on its own server.
+where a row came from.
+
+The official API only answers its own game origin, so each build reaches the Public board its own
+way and the switch appears wherever it can: the browser extension runs on the official page
+itself, the desktop and Android apps set `window.__ptOfficialBase` while they package `web/`.
+Desktop points it at its own `/pt-official` route, which `desktop/official.cjs` forwards to
+`vps.kodub.com` from Node (a browser origin is what the API refuses, a server request is not);
+Android names the API and the mod asks it through CapacitorHttp, which sends the request from the
+native layer. Only the Public board's URLs go that way, so the game's files, its physics worker
+and the self-hosted API keep using the normal `fetch`. The Render site sets no flag and stays on
+its own server, with the switch out of the panel.
 
 ## How the builds fit together
 
