@@ -29,15 +29,25 @@ or **Private** (the self-hosted server). It covers the cheat badges and autopilo
 game's leaderboard, the Copy run list and the Move editor's board, so they cannot disagree about
 where a row came from.
 
+The game's own leaderboard follows the same choice. The track screen carries a small
+**Board: Public/Private** bar with a switch, and the mod moves the game's own requests for that
+board — its list, your own row and the recordings behind a row — to the selected server. Reopen
+the screen after switching, because its list was loaded before the click. Signing in and the
+game's own score submissions stay on the server that build already used, so a finished run still
+lands with the profile it was driven under; the Move editor's Submit picks its board on its own.
+
 The official API only answers its own game origin, so each build reaches the Public board its own
 way and the switch appears wherever it can: the browser extension runs on the official page
 itself, the desktop and Android apps set `window.__ptOfficialBase` while they package `web/`.
 Desktop points it at its own `/pt-official` route, which `desktop/official.cjs` forwards to
 `vps.kodub.com` from Node (a browser origin is what the API refuses, a server request is not);
 Android names the API and the mod asks it through CapacitorHttp, which sends the request from the
-native layer. Only the Public board's URLs go that way, so the game's files, its physics worker
-and the self-hosted API keep using the normal `fetch`. The Render site sets no flag and stays on
-its own server, with the switch out of the panel.
+native layer. Only board reads go that way — on Android that is the public board asked from a
+cross-origin page, answered back into the game's own `XMLHttpRequest` — so the game's files, its
+physics worker and the self-hosted API keep using the normal `fetch`. The extension runs on the
+official page, where **Private** is the direction that moves the game's reads, onto the
+self-hosted API. The Render site sets no flag and stays on its own server, with the switch out of
+the panel.
 
 ## How the builds fit together
 

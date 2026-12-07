@@ -559,13 +559,59 @@ boardSrc=next,copySrc="public"===boardSrc?"official":"mine";
 try{localStorage.setItem(BOARDKEY,boardSrc),localStorage.setItem(COPYSRCKEY,copySrc)}catch(e){}
 for(const hook of boardHooks)try{hook()}catch(e){}}
 function setCopySrc(v){setBoard("official"===v?"public":"private")}
+// The game draws its own leaderboard with XMLHttpRequest against the API base baked into its
+// bundle, so the switch only moved this panel's lists until that layer moved too. Every board
+// read the game makes - the list, the user's own row and the recordings behind a row - follows
+// boardSrc now, which is what puts the chosen board on the track screen. /v6/user and the game's
+// own score submissions stay where the build already sends them, so signing in and finishing a
+// race keep working. Android's WebView cannot ask another origin, so a moved request there goes
+// through CapacitorHttp and its answer is written back onto the request the game is watching.
+const BOARD_PATH=/\/v6\/(?:leaderboard|leaderboardUserEntry|recordings)(?=\?|$)/;
+const OFFICIAL_HOST=/^https?:\/\/vps\.kodub\.com(?=[/?#]|$)/i;
+function boardUrl(method,url){
+const s=String(null==url?"":url);
+if(!BOARD_SWITCH||"GET"!==String(method||"GET").toUpperCase()||!BOARD_PATH.test(s))return s;
+if("public"===boardSrc)return APIBASE&&0===s.indexOf(APIBASE+"/")?PUBLIC_HOME+s.slice(APIBASE.length):s;
+if(!APIBASE)return s;
+const m=OFFICIAL_HOST.exec(s);
+return m?APIBASE+s.slice(m[0].length):s}
+const pageOrigin=(function(){try{return String(location.origin||"")}catch(e){return""}})();
+function needsNative(u){try{return!!NATIVE_HTTP&&/^https?:/i.test(u)&&new URL(u).origin!==pageOrigin}catch(e){return!1}}
+function resText(d){return null==d?"":"string"==typeof d?d:JSON.stringify(d)}
+(function(){try{
+const XP=XMLHttpRequest.prototype;
+if(XP.__ptBoardRoute)return;
+XP.__ptBoardRoute=1;
+const open=XP.open,send=XP.send,setHeader=XP.setRequestHeader;
+const shadow=(x,k,v)=>{try{Object.defineProperty(x,k,{configurable:!0,get:function(){return v}})}catch(e){}};
+XP.open=function(method,url,async){
+let plan=null;
+try{const next=boardUrl(method,url);plan={url:next,native:needsNative(next),method:String(method||"GET").toUpperCase(),headers:{},sent:!1}}catch(e){}
+this.__ptBoard=plan;
+if(!plan||!plan.native)return open.call(this,method,plan?plan.url:url,undefined===async?!0:async)};
+XP.setRequestHeader=function(k,v){try{if(this.__ptBoard)this.__ptBoard.headers[String(k)]=String(v)}catch(e){}return setHeader.apply(this,arguments)};
+XP.send=function(body){
+const p=this.__ptBoard;
+if(!p||!p.native||p.sent)return send.apply(this,arguments);
+p.sent=!0;
+const x=this,data=resText(body),req={url:p.url,method:p.method,headers:p.headers};
+if(""!==data)req.data=data,req.dataType="string";
+const ms=Number(x.timeout);
+if(isFinite(ms)&&ms>0)req.connectTimeout=ms,req.readTimeout=ms;
+const done=function(status,text){
+shadow(x,"readyState",4),shadow(x,"status",status),shadow(x,"responseText",text),shadow(x,"response",text),shadow(x,"responseURL",p.url);
+try{x.onreadystatechange&&x.onreadystatechange.call(x)}catch(e){}
+try{x.dispatchEvent(new Event(status?"load":"error"))}catch(e){}
+};
+NATIVE_HTTP(req).then((r=>done((r&&r.status)||200,resText(r&&r.data))),(()=>done(0,"")))};
+}catch(e){}})();
 function syncBoardBtn(){
 if(!boardBtn)return;
 const now=copyBoard();
 boardBtn.textContent=tr(now);
 boardBtn.title=tr("Leaderboard board")+": "+tr(now)+" \u2014 "+tr("Click to switch to ")+tr("public"===boardSrc?"Private":"Public");
 }
-Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: "});
+Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: ","The game's leaderboard follows this switch \u2014 reopen it to load the new board.":"Die Rangliste im Spiel folgt diesem Schalter \u2014 \u00f6ffne sie neu, um die andere zu laden."});
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
 Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
@@ -669,13 +715,35 @@ armAutopilotEntry(p.entryId,p.name||"");
 }
 
 let ledCache={key:"",at:0,entries:null};
+// The track screen names the board the game itself is reading and switches it right there. The
+// list under the bar was loaded before the click, so the button only changes the board and says
+// to reopen the screen; reopening is what fetches the other board through the route above.
+function syncLeaderboardBoard(root){
+try{
+if(!BOARD_SWITCH||!root)return;
+let bar=root.querySelector(".pt-boardbar");
+if(!bar){
+bar=document.createElement("div");bar.className="pt-boardbar";
+bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:8px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color)";
+const span=document.createElement("span"),btn=document.createElement("button");
+btn.type="button";btn.className="pt-boardbtn";
+btn.style.cssText="padding:3px 10px;border:1px solid rgba(255,255,255,.32);border-radius:4px;background:rgba(255,255,255,.14);color:inherit;font:inherit;font-size:14px;line-height:1.5;cursor:pointer;white-space:nowrap";
+btn.addEventListener("click",(e=>{e.preventDefault(),e.stopPropagation(),setBoard("public"===boardSrc?"private":"public"),btn.blur()}));
+bar.appendChild(span),bar.appendChild(btn);
+root.insertBefore(bar,root.querySelector(".container")||null)}
+const span=bar.querySelector("span"),btn=bar.querySelector("button");
+span.textContent=tr("Board:")+" "+tr(copyBoard());
+btn.textContent=tr("Switch to ")+tr("public"===boardSrc?"Private":"Public");
+btn.title=tr("The game's leaderboard follows this switch \u2014 reopen it to load the new board.");
+}catch(e){}}
 function annotateLeaderboard(){
 try{
 // Which board the badges come from is the one the header switch names, so the rows the game
 // shows and the rows being matched up are the same board.
 const base=copyBase();
-if(!base||!curTrack.id)return;
 const root=document.querySelector(".leaderboard-ui");if(!root)return;
+syncLeaderboardBoard(root);
+if(!base||!curTrack.id)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
 const key=boardSrc+"|"+curTrack.id+"|"+rows.length,now=Date.now();
