@@ -2,14 +2,19 @@ name: App builds
 
 # Packages the game's static build (web/) as a Windows app, a Linux app and an Android app.
 # The game's own source is not in this repo, so nothing is compiled here: the build in web/ is
-# wrapped and shipped. All three platforms are built from main, so a single push covers them; a
-# tag (v*) or a manual run with publish on also attaches the results to Releases.
+# wrapped and shipped. All three platforms are built from main, so a single push covers them.
+#
+# Every successful build is published: a push to main is released as the next v<package.json
+# version>-<n> tag (v0.6.3-3, v0.6.3-4, ...), so there is nothing to tag by hand; pushing a v* tag
+# releases under that tag, and a manual run with publish on keeps the rolling desktop-latest.
+# The tag is created by the release step itself, which is why that does not start this workflow
+# again (a tag pushed with GITHUB_TOKEN never does).
 
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Attach the builds to the "desktop-latest" release
+        description: Attach the builds to the rolling "desktop-latest" release instead of a version tag
         type: boolean
         default: true
   push:
@@ -107,13 +112,40 @@ jobs:
           path: PolyTrack-android.apk
           if-no-files-found: error
 
+  version:
+    name: Work out the version
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - id: next
+        name: Pick the tag for this build
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag=desktop-latest
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            base=$(node -p "require('./package.json').version")
+            last=$(git tag -l "v${base}-*" | sed "s/^v${base}-//" | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
+            tag="v${base}-$(( ${last:-0} + 1 ))"
+          fi
+          echo "releasing as $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   release:
     name: Put them on Releases
-    needs: [windows, linux, android]
+    needs: [windows, linux, android, version]
     if: |
       always() &&
       needs.windows.result == 'success' && needs.linux.result == 'success' && needs.android.result == 'success' &&
-      ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish))
+      needs.version.result == 'success' && needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -122,8 +154,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'desktop-latest' }}
-          name: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'PolyMod desktop and Android builds' }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ needs.version.outputs.tag == 'desktop-latest' && 'PolyMod desktop and Android builds' || needs.version.outputs.tag }}
           files: assets/*
           body: |
             Built from `${{ github.sha }}` with the game build in `web/`.
