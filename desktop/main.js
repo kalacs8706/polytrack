@@ -3,7 +3,7 @@
 // file:// page is not allowed to do. Everything it needs is in ./app (the build, copied there by
 // prepare.cjs before packaging).
 const {app,BrowserWindow,shell}=require("electron");
-const http=require("http"),fs=require("fs"),path=require("path"),official=require("./official");
+const http=require("http"),fs=require("fs"),path=require("path"),official=require("./official.cjs");
 const ROOT=path.join(__dirname,"app");
 const MIME={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".json":"application/json",".wasm":"application/wasm",".css":"text/css",".map":"application/json",".svg":"image/svg+xml",".png":"image/png",".glb":"model/gltf-binary",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".mp3":"audio/mpeg",".ogg":"audio/ogg",".wav":"audio/wav",".bin":"application/octet-stream"};
 const server=http.createServer((req,res)=>{
