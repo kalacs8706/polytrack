@@ -495,12 +495,13 @@ const OFFICIAL_BASE="https://vps.kodub.com";
 const BOARDKEY="ptBoardSrc",COPYSRCKEY="ptCopySrc";
 // The mod reads one leaderboard at a time: "public" is PolyTrack's own board, "private" is
 // this project's self-hosted server. PolyTrack's API only answers its own game origin (a
-// foreign origin gets 403), so on the web build the switch has nothing to read and stays out
-// of the panel. The browser extension runs on the official page itself, and the desktop and
-// Android apps name a way in through __ptOfficialBase: desktop points it at its own
-// /pt-official route (its server forwards the request, see desktop/official.cjs), Android at
-// the API itself (CapacitorHttp asks it from the native layer, where the origin check does
-// not exist).
+// foreign origin gets 403), so every build names a way in through __ptOfficialBase, and a build
+// that names none keeps the switch out of the panel. The browser extension runs on the official
+// page itself, so it needs no way in. The website points the flag at the self-hosted API's
+// /pt-official passthrough, which forwards the read from the Worker (see server/index.js).
+// Desktop points it at its own /pt-official route (desktop/official.cjs forwards it from Node),
+// Android at the API itself (CapacitorHttp asks it from the native layer, where the origin check
+// does not exist).
 const ON_OFFICIAL=/^app-polytrack\.kodub\.com$/i.test(location.hostname);
 const PUBLIC_FLAG=(function(){try{return String(window.__ptOfficialBase||"").replace(/\/+$/,"")}catch(e){return""}})();
 const NATIVE_HTTP=(function(){try{

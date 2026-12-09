@@ -16,7 +16,9 @@ console.log("android-app/www: "+fs.readdirSync(to).length+" entries");
 if(!fs.existsSync(index)){console.error("android-app/www has no index.html");process.exit(1)}
 // The mod reads PolyTrack's public leaderboard here too: the flag names the API, and the mod
 // asks it through CapacitorHttp, which sends the request from the native layer instead of the
-// WebView's https://localhost origin that the API refuses.
-const html=fs.readFileSync(index,"utf8");
-if(!html.includes("__ptOfficialBase"))fs.writeFileSync(index,html.replace(/<head[^>]*>/i,(m)=>m+'<script>window.__ptOfficialBase="https://vps.kodub.com";</script>'));
-if(!fs.readFileSync(index,"utf8").includes("__ptOfficialBase")){console.error("index.html: head not found");process.exit(1)}
+// WebView's https://localhost origin that the API refuses. web/index.html already names the
+// website's way to that board (the API's passthrough), so the tag is replaced, never doubled.
+const html=fs.readFileSync(index,"utf8"),flag='<script id="pt-official-base">window.__ptOfficialBase="https://vps.kodub.com";</script>';
+const stamped=/<script id="pt-official-base">[\s\S]*?<\/script>/.test(html)?html.replace(/<script id="pt-official-base">[\s\S]*?<\/script>/,flag):html.replace(/<head[^>]*>/i,(m)=>m+flag);
+fs.writeFileSync(index,stamped);
+if(!fs.readFileSync(index,"utf8").includes('__ptOfficialBase="https://vps.kodub.com"')){console.error("index.html: could not stamp the official base");process.exit(1)}

@@ -12,6 +12,7 @@
 //   POST v6/verifyRecordings    -> 200 + empty body (client treats that as "nothing pending")
 //   GET  v6/iceServers          -> [ {urls, ...} ]
 //   GET  v6/trackOfTheWeek      -> {serverTime, ...}
+//   GET  pt-official/v6/...     -> PolyTrack's own board, forwarded (see the section below)
 // Multiplayer signalling (the client only speaks WebSocket; the shim in the mod
 // translates it to these long-poll endpoints, which a Worker can host):
 //   POST v6/mp/host             -> {inviteCode}
@@ -547,10 +548,62 @@ async function mpPoll(url, env) {
   return json({ messages: [], cursor });
 }
 
+/* ---------------- PolyTrack's own board, for other origins ---------------- */
+
+// The official API answers only the official game page; any other origin is refused with 403,
+// so the website in web/ cannot read PolyTrack's board itself. It asks this server under
+// /pt-official instead, and the request leaves from here with the official page named, which no
+// browser origin check applies to. Only the board's reads pass (the list, the user's own row
+// and the recordings behind a row) plus the leaderboard POST the Move editor uses, so this
+// cannot relay anything else the official API offers.
+const OFFICIAL_API = "https://vps.kodub.com";
+const OFFICIAL_PAGE = "https://app-polytrack.kodub.com";
+const OFFICIAL_PREFIX = "/pt-official";
+const OFFICIAL_READ = /^\/v6\/(?:leaderboard|leaderboardUserEntry|recordings)(?:\?|$)/;
+const OFFICIAL_WRITE = /^\/v6\/leaderboard(?:\?|$)/;
+const OFFICIAL_TIMEOUT_MS = 15000;
+
+async function officialBoard(req, url) {
+  const rest = url.pathname.slice(OFFICIAL_PREFIX.length) + url.search;
+  const method = (req.method || "GET").toUpperCase();
+  const read = (method === "GET" || method === "HEAD") && OFFICIAL_READ.test(rest);
+  const write = method === "POST" && OFFICIAL_WRITE.test(rest);
+  if (!read && !write) return text("forbidden", 403);
+  const headers = {
+    accept: "application/json",
+    origin: OFFICIAL_PAGE,
+    referer: OFFICIAL_PAGE + "/",
+    "user-agent": "PolyMod-web",
+  };
+  const type = req.headers.get("content-type");
+  if (type) headers["content-type"] = type;
+  const init = { method, headers, signal: AbortSignal.timeout(OFFICIAL_TIMEOUT_MS) };
+  if (write) init.body = await req.text();
+  let res;
+  try {
+    res = await fetch(OFFICIAL_API + rest, init);
+  } catch {
+    return json({ error: "official api unreachable" }, 502);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    headers: {
+      "content-type": res.headers.get("content-type") || "application/json; charset=utf-8",
+      // A board row is only as fresh as the run behind it, so nothing here is cached.
+      "cache-control": "no-store",
+      ...CORS,
+    },
+  });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    // Answered before the database is touched: this route needs no tables of its own.
+    if (url.pathname === OFFICIAL_PREFIX || url.pathname.startsWith(OFFICIAL_PREFIX + "/")) {
+      return await officialBoard(req, url);
+    }
 
     const path = url.pathname.replace(/^\/+/, "").replace(/^v6\//, "").replace(/\/+$/, "");
     try {

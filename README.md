@@ -17,7 +17,7 @@ clock and the real leaderboard code rather than reimplementing them.
 | `web/` | The static build Render serves (`render.yaml`): the game plus the mod and the self-hosted API origin baked in. |
 | `polytrack-lite/` | Smaller variant: video settings and admin only, packaged for its own repo. |
 | `extension/` | Chrome extension (MV3) that loads the mod on `app-polytrack.kodub.com`. `extension/src/mod.js` is generated — see below. |
-| `server/` | Cloudflare Workers: `index.js` is the `v6` API (accounts, leaderboard, recordings, multiplayer relay), `brain.js` is the brain store. |
+| `server/` | Workers: `index.js` is the `v6` API (accounts, leaderboard, recordings, multiplayer relay) and the `/pt-official` passthrough to PolyTrack's own board, `brain.js` is the brain store. |
 | `tools/ptphysics/` | Headless physics host that drives the game's own simulation worker from Node, plus the patchers that put the brain hook into it. |
 | `tas/` | The driver trainer (`polytrack_brain.py`), a Colab notebook that runs it with Google Drive persistence, and its captured pack/run files (not committed). |
 | Build scripts | `build_extension.cjs`, `rebuild_polymod.cjs`, `build_brain.cjs`, `build_lite.cjs`, `patch_web_api.cjs`, `patch_speed.py`. |
@@ -38,16 +38,17 @@ lands with the profile it was driven under; the Move editor's Submit picks its b
 
 The official API only answers its own game origin, so each build reaches the Public board its own
 way and the switch appears wherever it can: the browser extension runs on the official page
-itself, the desktop and Android apps set `window.__ptOfficialBase` while they package `web/`.
-Desktop points it at its own `/pt-official` route, which `desktop/official.cjs` forwards to
-`vps.kodub.com` from Node (a browser origin is what the API refuses, a server request is not);
-Android names the API and the mod asks it through CapacitorHttp, which sends the request from the
-native layer. Only board reads go that way — on Android that is the public board asked from a
-cross-origin page, answered back into the game's own `XMLHttpRequest` — so the game's files, its
-physics worker and the self-hosted API keep using the normal `fetch`. The extension runs on the
-official page, where **Private** is the direction that moves the game's reads, onto the
-self-hosted API. The Render site sets no flag and stays on its own server, with the switch out of
-the panel.
+itself, and the website, desktop and Android apps name a way in through
+`window.__ptOfficialBase`, a tag their packagers write into `index.html`. The website points it at
+the self-hosted API's `/pt-official` passthrough, which forwards the read to `vps.kodub.com` from
+the Worker, where the origin check does not apply (see `server/index.js`). Desktop points it at
+its own `/pt-official` route, and `desktop/official.cjs` forwards that to `vps.kodub.com` from
+Node. Android names the API and the mod asks it through CapacitorHttp, which sends the request
+from the native layer. Only board reads go that way — on Android that is the public board asked
+from a cross-origin page, answered back into the game's own `XMLHttpRequest` — so the game's
+files, its physics worker and the self-hosted API keep using the normal `fetch`. The extension
+runs on the official page, where **Private** is the direction that moves the game's reads, onto
+the self-hosted API. A build that names no way in keeps the switch out of the panel.
 
 ## How the builds fit together
 
@@ -60,13 +61,16 @@ the panel.
 - `node build_brain.cjs` — refreshes the brain hook in `web/simulation_worker.bundle.js` in
   place, for when only that part changed. Idempotent.
 - `node patch_web_api.cjs [api-base]` — points an extracted web build at a self-hosted API and
-  wires the multiplayer relay shim (`mod_mp.js`).
+  wires the multiplayer relay shim (`mod_mp.js`). It also stamps the `__ptOfficialBase` tag, so
+  the Public board is read through that API's `/pt-official` passthrough.
 
 ## Running it
 
 The site is static: Render serves `web/` as-is, with a `Content-Type` rule for the `.wasm`
 physics module. The API is a separate Worker (`server/index.js`), and the brain store is
 `server/brain.js`; both are deployed with `wrangler`. Nothing needs a build step at serve time.
+The website's Public board goes through that Worker, so deploy `server/` before using the switch
+there — a Worker without the `/pt-official` route answers it with 404.
 
 ## Building the apps
 

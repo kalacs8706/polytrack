@@ -10,11 +10,13 @@ const pkg=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"u
 const platform=process.argv[2]||process.platform;
 fs.writeFileSync(path.join(to,"build-info.json"),JSON.stringify({product:"PolyMod",version:String(pkg.version||""),platform:platform,commit:String(process.env.GITHUB_SHA||""),builtAt:new Date().toISOString()},null,2)+"\n");
 // The mod reads PolyTrack's public leaderboard through this app's own /pt-official route (see
-// official.cjs), and this flag is how it learns where that board is. The web build has no flag,
-// so it keeps its switch out of the panel.
-const index=path.join(to,"index.html"),flag='<script>window.__ptOfficialBase="/pt-official";</script>';
+// official.cjs), and this flag is how it learns where that board is. web/index.html already
+// names the website's way to that board (the API's passthrough), so the tag is replaced here
+// and never appended: a build must not carry two flags.
+const index=path.join(to,"index.html"),flag='<script id="pt-official-base">window.__ptOfficialBase="/pt-official";</script>';
 const html=fs.readFileSync(index,"utf8");
-if(!html.includes("__ptOfficialBase"))fs.writeFileSync(index,html.replace(/<head[^>]*>/i,(m)=>m+flag));
-if(!fs.readFileSync(index,"utf8").includes("__ptOfficialBase"))throw new Error("index.html: head not found");
+const stamped=/<script id="pt-official-base">[\s\S]*?<\/script>/.test(html)?html.replace(/<script id="pt-official-base">[\s\S]*?<\/script>/,flag):html.replace(/<head[^>]*>/i,(m)=>m+flag);
+fs.writeFileSync(index,stamped);
+if(!fs.readFileSync(index,"utf8").includes('__ptOfficialBase="/pt-official"'))throw new Error("index.html: could not stamp the official base");
 const n=fs.readdirSync(to).length;
 console.log("desktop/app: copied "+n+" entries from web/ ("+platform+", "+String(pkg.version||"?")+")");
