@@ -20,8 +20,11 @@ const maps = fs.readFileSync("mod4_final.js", "utf8");
 const m1 = maps.indexOf("const TRACK_NAMES="), m2 = maps.indexOf("\n", m1);
 const m3 = maps.indexOf("const OFFICIAL="), m4 = maps.indexOf("\n", m3);
 if (m1 < 0 || m3 < 0) throw new Error("track maps not found");
+const co = fs.readFileSync("trackmaps.txt", "utf8").match(/^const COMMUNITY=(.*);$/m);
+if (!co) throw new Error("COMMUNITY not found in trackmaps.txt");
 patch = patch.replace("__PT_TRACK_NAMES__", maps.slice(m1 + "const TRACK_NAMES=".length, m2))
-             .replace("__PT_OFFICIAL__", maps.slice(m3 + "const OFFICIAL=".length, m4));
+             .replace("__PT_OFFICIAL__", maps.slice(m3 + "const OFFICIAL=".length, m4))
+             .replace("__PT_COMMUNITY__", co[1]);
 if (patch.includes("__PT_")) throw new Error("placeholder left");
 if (!patch.includes("__ptCheatHooked")) throw new Error("mod5 missing postMessage hook");
 fs.writeFileSync("mod5_final.js", patch);

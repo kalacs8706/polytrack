@@ -1,6 +1,6 @@
 // Builds the extension payload from the mod source, the same way the site build splices
 // mod5.js into the game bundle:
-//   - `__PT_TRACK_NAMES__` / `__PT_OFFICIAL__` are filled from trackmaps.txt
+//   - `__PT_TRACK_NAMES__` / `__PT_OFFICIAL__` / `__PT_COMMUNITY__` are filled from trackmaps.txt
 //   - `c`, `x` and `n` (three's Vector3, the game's camera controller and the webpack
 //     require on the site build) are bound to the stand-ins compat.js and gameapi.js install
 //   - the render hook is exposed so compat.js can attach it to the live renderer
@@ -24,7 +24,7 @@ function table(name) {
 }
 
 let out = mod;
-for (const name of ["TRACK_NAMES", "OFFICIAL"]) {
+for (const name of ["TRACK_NAMES", "OFFICIAL", "COMMUNITY"]) {
   const token = "__PT_" + name + "__";
   if (!out.includes(token)) throw new Error("mod5.js: missing placeholder " + token);
   out = out.split(token).join(table(name));

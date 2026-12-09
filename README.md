@@ -52,8 +52,9 @@ the self-hosted API. A build that names no way in keeps the switch out of the pa
 
 ## How the builds fit together
 
-- `node build_extension.cjs` — fills the track tables into `mod5.js` and writes
-  `extension/src/mod.js`. Load `extension/` unpacked; do not edit the generated file.
+- `node build_extension.cjs` — fills the track tables (`TRACK_NAMES`, `OFFICIAL`,
+  `COMMUNITY`) from `trackmaps.txt` into `mod5.js` and writes `extension/src/mod.js`. Load
+  `extension/` unpacked; do not edit the generated file.
 - `node rebuild_polymod.cjs <dir>` — replaces the mod block inside an extracted copy of the
   game's `main.bundle.js` (the directory needs `main.bundle.js` and
   `simulation_worker.bundle.js` from the game itself), applies the multiplayer shim, the speed
@@ -63,6 +64,13 @@ the self-hosted API. A build that names no way in keeps the switch out of the pa
 - `node patch_web_api.cjs [api-base]` — points an extracted web build at a self-hosted API and
   wires the multiplayer relay shim (`mod_mp.js`). It also stamps the `__ptOfficialBase` tag, so
   the Public board is read through that API's `/pt-official` passthrough.
+
+The mod knows every track the game ships: `TRACK_NAMES` maps an id to its name, and `COMMUNITY`
+maps a community track's id to the `tracks/community/*.track` file the build serves. The
+optimizer and Simulate need that file to run the physics. If the track was never opened in this
+browser, they download it from the build's own origin, so a run copied from a leaderboard can be
+simulated and optimized on any shipped track, not only the ones played here. A track that ships
+no file still stops with the panel's message.
 
 ## Running it
 

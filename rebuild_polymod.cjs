@@ -12,8 +12,12 @@ const t=src.indexOf(TAIL,i); if(t<0)throw new Error('mod tail marker missing');
 const e=src.indexOf('})();',t)+5;
 const block=src.slice(i,e);
 const grab=n=>{const m=new RegExp('^const '+n+'=([\\s\\S]*?);\\r?$','m').exec(block);if(!m)throw new Error(n+' missing');return m[1]};
+// COMMUNITY is not in a bundle patched before it existed, so trackmaps.txt is its source there.
+const maps=fs.readFileSync(path.join(ROOT,'trackmaps.txt'),'utf8');
+const fromMaps=n=>{const m=new RegExp('^const '+n+'=(.*);\\r?$','m').exec(maps);if(!m)throw new Error(n+' missing from trackmaps.txt');return m[1]};
+const community=()=>{try{return grab('COMMUNITY')}catch(e){return fromMaps('COMMUNITY')}};
 const tn=grab('TRACK_NAMES'), of=grab('OFFICIAL');
-let mod=fs.readFileSync(path.join(ROOT,'mod5.js'),'utf8').replace('__PT_TRACK_NAMES__',()=>tn).replace('__PT_OFFICIAL__',()=>of);
+let mod=fs.readFileSync(path.join(ROOT,'mod5.js'),'utf8').replace('__PT_TRACK_NAMES__',()=>tn).replace('__PT_OFFICIAL__',()=>of).replace('__PT_COMMUNITY__',community);
 if(/__PT_[A-Z_]+__/.test(mod))throw new Error('unfilled placeholder');
 src=src.slice(0,i)+mod+'\n'+SHIM_A+'\n'+shim+'\n'+SHIM_B+src.slice(e);
 const AA='antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0';

@@ -34,10 +34,12 @@ const pad={up:!1,down:!1,left:!1,right:!1};
 const tabs=[],tabHooks={},rate=2,limit=1.25;
 const TRACK_NAMES=__PT_TRACK_NAMES__;
 const OFFICIAL=__PT_OFFICIAL__;
+// The community tracks the game ships, by id, with the file the build serves for each.
+const COMMUNITY=__PT_COMMUNITY__;
 const RECORD_RE=/^(polytrack_v\d+_[a-z]+_)record_(\d+)_([a-z]+)_([0-9a-f]{64})$/i;
 const HISTKEY="pthist_";const trackFilter={on:!0};const curTrack={id:null,at:0,pending:0};let drawBusy=0;
-// Track files the game itself fetched, by id: community tracks are not in OFFICIAL, but the
-// simulation still needs their file.
+// Track files the game itself fetched, by id. The simulation still needs a file for a community
+// track that was never opened here, so COMMUNITY says where its copy is on the build's origin.
 const trackUrls=Object.create(null);
 const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{tabHooks.Replays&&tabHooks.Replays(),tabHooks["Copy run"]&&tabHooks["Copy run"]()}catch(e){}};
 function listHistory(){const out=[];try{for(const k of Object.keys(localStorage)){if(0!==k.indexOf(HISTKEY))continue;try{const v=JSON.parse(localStorage.getItem(k)||"null");if(!v||"string"!=typeof v.recording||!v.recording||"number"!=typeof v.frames)continue;out.push({key:k,slot:v.slot|0,kind:"string"==typeof v.kind?v.kind:"default",prefix:"string"==typeof v.prefix?v.prefix:"polytrack_v5_prod_",id:String(v.id||"").toLowerCase(),frames:v.frames,recording:v.recording,at:v.at|0})}catch(e){}}}catch(e){}return out}
@@ -977,7 +979,14 @@ if(0!==k.indexOf(pfx))continue;
 try{const v=JSON.parse(localStorage.getItem(k)||"null");if(!v||"string"!=typeof v.data)continue;
 const parsed=n(9117).A.fromExportString(v.data);
 if(parsed&&parsed.trackData&&"function"==typeof parsed.trackData.getId&&parsed.trackData.getId()===id)return v.data}catch(e){}}
-throw new Error(tr("No track file for this track \u2014 open the track in the game once."))}
+// A shipped community track that was never opened in this browser has no local copy yet. Its
+// file is served by the build the game came from, so download it by id: a run copied from a
+// board can then be simulated and optimized on any shipped track, not only the played ones.
+const com=COMMUNITY[id];
+if(com&&com.url){
+try{const res=await fetch(com.url);if(res.ok)return await res.text()}catch(e){}
+}
+throw new Error(tr("No track file for this track \u2014 open it once in the game, or check that its file is still served."))}
 // Posts the game's own Verify message to the simulation worker and resolves its reply,
 // which carries the frame the car finished on.
 // The simulation worker's physics world is built from the track the game has loaded, so a
@@ -1786,6 +1795,9 @@ const add=(id,name)=>{if(!id||seen[id])return;seen[id]=1,out.push({id:id,name:na
 if(moveRun&&moveRun.trackId)add(moveRun.trackId);
 if(curTrack.id)add(curTrack.id);
 for(const id in OFFICIAL)add(id,OFFICIAL[id].name||trackLabel(id));
+// Community tracks are shipped with the game too, and the optimizer downloads a file it does
+// not have, so all of them can be picked here as well.
+for(const id in COMMUNITY)add(id,COMMUNITY[id].name||trackLabel(id));
 return out}
 async function bestRunEntry(trackId){
 const pick=(async function(onlyVerified){
