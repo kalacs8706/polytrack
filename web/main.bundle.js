@@ -584,6 +584,12 @@ return m?APIBASE+s.slice(m[0].length):s}
 // the game watches the request it made and gets the answer of whichever server took the run.
 const SUBMIT_PATH=/\/v6\/leaderboard(?=\?|$)/;
 const URL_ORIGIN=/^https?:\/\/[^/]+/i;
+// One finished run can reach this hook more than once: the game uploads it when the race ends
+// and can upload the same local record again when the board re-syncs it. The official board
+// answers a repeated recording with InvalidDuplicate, which it draws as an X on the player's
+// own row, so a run already sent to the same server is not sent twice; the first answer is
+// replayed to the second request.
+const SUBMIT_MEMO={key:"",at:0,status:0,text:"",url:""};
 function submitTarget(url){
 const s=String(null==url?"":url),base=copyBase(),m=URL_ORIGIN.exec(s);
 if(!base)return null;
@@ -625,7 +631,15 @@ shadow(x,"readyState",4),shadow(x,"status",r.status),shadow(x,"responseText",r.t
 try{x.onreadystatechange&&x.onreadystatechange.call(x)}catch(e){}
 try{x.dispatchEvent(new Event(r.status?"load":"error"))}catch(e){}
 };
-ask(p.url).then((r=>(r.ok||!p.move||p.orig===p.url)?{r:r,url:p.url}:ask(p.orig).then((b=>({r:b,url:p.orig})),(()=>({r:r,url:p.url}))))).then((o=>done(o.r,o.url)),(()=>done({status:0,text:""},p.url)))};
+// The recording names the run, so the same run stays one submission even when the tail of the
+// body changes (speed, grip, onlyVerified).
+const rec=/[?&]recording=([^&]*)/.exec(data),key=p.url+" "+(rec?rec[1]:data);
+if(SUBMIT_MEMO.key===key&&Date.now()-SUBMIT_MEMO.at<120000){
+const m=SUBMIT_MEMO;
+return void setTimeout((()=>done({status:m.status,text:m.text},m.url)),0)};
+ask(p.url).then((r=>(r.ok||!p.move||p.orig===p.url)?{r:r,url:p.url}:ask(p.orig).then((b=>({r:b,url:p.orig})),(()=>({r:r,url:p.url}))))).then((o=>{
+if(o.r.ok)SUBMIT_MEMO.key=key,SUBMIT_MEMO.at=Date.now(),SUBMIT_MEMO.status=o.r.status,SUBMIT_MEMO.text=o.r.text,SUBMIT_MEMO.url=o.url;
+done(o.r,o.url)}),(()=>done({status:0,text:""},p.url)))};
 }catch(e){}})();
 function syncBoardBtn(){
 if(!boardBtn)return;
@@ -2968,6 +2982,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
