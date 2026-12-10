@@ -569,10 +569,10 @@ function setCopySrc(v){setBoard("official"===v?"public":"private")}
 // The game draws its own leaderboard with XMLHttpRequest against the API base baked into its
 // bundle, so the switch only moved this panel's lists until that layer moved too. Every board
 // read the game makes - the list, the user's own row and the recordings behind a row - follows
-// boardSrc now, which is what puts the chosen board on the track screen. /v6/user and the game's
-// own score submissions stay where the build already sends them, so signing in and finishing a
-// race keep working. Android's WebView cannot ask another origin, so a moved request there goes
-// through CapacitorHttp and its answer is written back onto the request the game is watching.
+// boardSrc now, which is what puts the chosen board on the track screen. /v6/user stays where
+// the build sends it, because that is the profile the run was driven under. Android's WebView
+// cannot ask another origin, so a moved request there goes through CapacitorHttp and its answer
+// is written back onto the request the game is watching.
 const BOARD_PATH=/\/v6\/(?:leaderboard|leaderboardUserEntry|recordings)(?=\?|$)/;
 const OFFICIAL_HOST=/^https?:\/\/vps\.kodub\.com(?=[/?#]|$)/i;
 function boardUrl(method,url){
@@ -582,6 +582,17 @@ if("public"===boardSrc)return APIBASE&&0===s.indexOf(APIBASE+"/")?PUBLIC_HOME+s.
 if(!APIBASE)return s;
 const m=OFFICIAL_HOST.exec(s);
 return m?APIBASE+s.slice(m[0].length):s}
+// The game posts a finished run to the server its build was pointed at. That follows the switch
+// too: the run goes to the board the header names, and if that board refuses it, the same run
+// goes to the board the build uses, so a finish is never lost. Only the submission body moves;
+// the game watches the request it made and gets the answer of whichever server took the run.
+const SUBMIT_PATH=/\/v6\/leaderboard(?=\?|$)/;
+const URL_ORIGIN=/^https?:\/\/[^/]+/i;
+function submitTarget(url){
+const s=String(null==url?"":url),base=copyBase(),m=URL_ORIGIN.exec(s);
+if(!base)return null;
+const next=base+"/"+((m?s.slice(m[0].length):s)||"").replace(/^\/+/,"");
+return next===s?null:next}
 const pageOrigin=(function(){try{return String(location.origin||"")}catch(e){return""}})();
 function needsNative(u){try{return!!NATIVE_HTTP&&/^https?:/i.test(u)&&new URL(u).origin!==pageOrigin}catch(e){return!1}}
 function resText(d){return null==d?"":"string"==typeof d?d:JSON.stringify(d)}
@@ -593,24 +604,32 @@ const open=XP.open,send=XP.send,setHeader=XP.setRequestHeader;
 const shadow=(x,k,v)=>{try{Object.defineProperty(x,k,{configurable:!0,get:function(){return v}})}catch(e){}};
 XP.open=function(method,url,async){
 let plan=null;
-try{const next=boardUrl(method,url);plan={url:next,native:needsNative(next),method:String(method||"GET").toUpperCase(),headers:{},sent:!1}}catch(e){}
+try{
+const m=String(method||"GET").toUpperCase(),next=boardUrl(m,url);
+const sub=BOARD_SWITCH&&"POST"===m&&SUBMIT_PATH.test(String(null==url?"":url))?submitTarget(next):null;
+plan={url:sub||next,orig:String(null==url?"":url),move:!!sub,native:needsNative(sub||next),method:m,headers:{},sent:!1}}catch(e){}
 this.__ptBoard=plan;
-if(!plan||!plan.native)return open.call(this,method,plan?plan.url:url,undefined===async?!0:async)};
-XP.setRequestHeader=function(k,v){try{if(this.__ptBoard)this.__ptBoard.headers[String(k)]=String(v)}catch(e){}return setHeader.apply(this,arguments)};
+if(!plan||!(plan.native||plan.move))return open.call(this,method,plan?plan.url:url,undefined===async?!0:async)};
+XP.setRequestHeader=function(k,v){try{const p=this.__ptBoard;if(p){p.headers[String(k)]=String(v);if(p.native||p.move)return}}catch(e){}return setHeader.apply(this,arguments)};
 XP.send=function(body){
 const p=this.__ptBoard;
-if(!p||!p.native||p.sent)return send.apply(this,arguments);
+if(!p||p.sent||!(p.native||p.move))return send.apply(this,arguments);
 p.sent=!0;
-const x=this,data=resText(body),req={url:p.url,method:p.method,headers:p.headers};
+const x=this,data=resText(body),ms=Number(x.timeout);
+const ask=(u=>{
+if(p.native||needsNative(u)){
+const req={url:u,method:p.method,headers:p.headers};
 if(""!==data)req.data=data,req.dataType="string";
-const ms=Number(x.timeout);
 if(isFinite(ms)&&ms>0)req.connectTimeout=ms,req.readTimeout=ms;
-const done=function(status,text){
-shadow(x,"readyState",4),shadow(x,"status",status),shadow(x,"responseText",text),shadow(x,"response",text),shadow(x,"responseURL",p.url);
+return NATIVE_HTTP(req).then((r=>({ok:!!(r&&r.status&&r.status<400),status:(r&&r.status)||200,text:resText(r&&r.data)})),(()=>({ok:!1,status:0,text:""})));}
+return fetch(u,{method:p.method,headers:p.headers,body:""===data?undefined:data})
+.then((r=>r.text().then((t=>({ok:r.ok,status:r.status,text:t})))),(()=>({ok:!1,status:0,text:""})));});
+const done=function(r,u){
+shadow(x,"readyState",4),shadow(x,"status",r.status),shadow(x,"responseText",r.text),shadow(x,"response",r.text),shadow(x,"responseURL",u);
 try{x.onreadystatechange&&x.onreadystatechange.call(x)}catch(e){}
-try{x.dispatchEvent(new Event(status?"load":"error"))}catch(e){}
+try{x.dispatchEvent(new Event(r.status?"load":"error"))}catch(e){}
 };
-NATIVE_HTTP(req).then((r=>done((r&&r.status)||200,resText(r&&r.data))),(()=>done(0,"")))};
+ask(p.url).then((r=>(r.ok||!p.move||p.orig===p.url)?{r:r,url:p.url}:ask(p.orig).then((b=>({r:b,url:p.orig})),(()=>({r:r,url:p.url}))))).then((o=>done(o.r,o.url)),(()=>done({status:0,text:""},p.url)))};
 }catch(e){}})();
 function syncBoardBtn(){
 if(!boardBtn)return;
@@ -618,7 +637,7 @@ const now=copyBoard();
 boardBtn.textContent=tr(now);
 boardBtn.title=tr("Leaderboard board")+": "+tr(now)+" \u2014 "+tr("Click to switch to ")+tr("public"===boardSrc?"Private":"Public");
 }
-Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: ","The game's leaderboard follows this switch \u2014 reopen it to load the new board.":"Die Rangliste im Spiel folgt diesem Schalter \u2014 \u00f6ffne sie neu, um die andere zu laden."});
+Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: ","The game's leaderboard follows this switch \u2014 reopen it to load the new board, and a finished run is sent to the board it names.":"Die Rangliste im Spiel folgt diesem Schalter \u2014 \u00f6ffne sie neu, um die andere zu laden; eine Fahrt im Ziel geht an die Rangliste, die er nennt."});
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
 Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
@@ -741,7 +760,7 @@ root.insertBefore(bar,root.querySelector(".container")||null)}
 const span=bar.querySelector("span"),btn=bar.querySelector("button");
 span.textContent=tr("Board:")+" "+tr(copyBoard());
 btn.textContent=tr("Switch to ")+tr("public"===boardSrc?"Private":"Public");
-btn.title=tr("The game's leaderboard follows this switch \u2014 reopen it to load the new board.");
+btn.title=tr("The game's leaderboard follows this switch \u2014 reopen it to load the new board, and a finished run is sent to the board it names.");
 }catch(e){}}
 function annotateLeaderboard(){
 try{

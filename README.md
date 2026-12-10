@@ -32,9 +32,11 @@ where a row came from.
 The game's own leaderboard follows the same choice. The track screen carries a small
 **Board: Public/Private** bar with a switch, and the mod moves the game's own requests for that
 board — its list, your own row and the recordings behind a row — to the selected server. Reopen
-the screen after switching, because its list was loaded before the click. Signing in and the
-game's own score submissions stay on the server that build already used, so a finished run still
-lands with the profile it was driven under; the Move editor's Submit picks its board on its own.
+the screen after switching, because its list was loaded before the click. Signing in stays on the
+server the build already used, so a run still lands with the profile it was driven under. The
+finished run itself goes to the selected board: the mod takes the game's own score submission and
+sends it there, and if that server refuses it, the same run goes to the board the build uses, so a
+finish is never lost. The Move editor's Submit picks its board on its own.
 
 The official API only answers its own game origin, so each build reaches the Public board its own
 way and the switch appears wherever it can: the browser extension runs on the official page
