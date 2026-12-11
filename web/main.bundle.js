@@ -990,6 +990,8 @@ moveRun={trackId:run.trackId,source:run.source,frames:frames,baseFrames:frames,r
 submitSrc="official"===moveRun.src?"official":"mine";
 return moveRun}
 window.__ptMoveProbe=()=>moveRun?{trackId:moveRun.trackId,frames:moveRun.frames,events:moveRun.events.length,redecoded:decodeMoves(encodeMoves(moveRun.events)).length,source:moveRun.source,head:moveRun.events.slice(0,3).map((e=>e.f))}:null;
+// The Move editor's Import runs the same path as the field, for a copied run and for a debug probe.
+window.__ptLoadRunText=text=>loadRunText(text);
 // Rebuild the event list from the toggle lists, using the encoder's own rules (sorted per
 // key, two toggles on one frame cancel), so a moved frame cannot desync rows from the file.
 function normalizeMoves(){
@@ -2211,6 +2213,111 @@ const d=await r.json(),b=d&&d.brain;
 if(!b||!Array.isArray(b.weights)||!b.inputs||!b.hidden)throw new Error(tr("no brain stored for this track"));
 return d;
 }
+/* ---------- Training in the page ---------- */
+// The same network as tools/ptphysics/brain.mjs: 18 car features, one tanh hidden layer, four key
+// logits. The worker runs the forward pass while it drives; the page keeps the gradient, because
+// training over the page's message port would cost one message per frame.
+const BRAIN_IN=18,BRAIN_HID=64;
+const BRAIN_N=BRAIN_IN*BRAIN_HID+BRAIN_HID+BRAIN_HID*4+4;
+function brainNewPolicy(){const w=new Float64Array(BRAIN_N);for(let i=0;i<w.length;i++)w[i]=(Math.random()*2-1)*.3;return {in:BRAIN_IN,hid:BRAIN_HID,w:w}}
+function brainGauss(){let u=0,v=0;while(0===u)u=Math.random();while(0===v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(6.283185307179586*v)}
+// The key bits a policy presses for one state: the worker's forward pass, for checking how much
+// of the copied run the network really learned before it drives with it.
+function brainBitsOf(pol,x){
+const ni=pol.in,nh=pol.hid,w=pol.w,at=ni*nh+nh,hid=new Float64Array(nh);
+for(let h=0;h<nh;h++){let s=w[ni*nh+h];for(let i=0;i<ni;i++)s+=w[i*nh+h]*x[i];hid[h]=Math.tanh(s)}
+let bits=0;
+for(let o=0;o<4;o++){let s=w[at+nh*4+o];for(let h=0;h<nh;h++)s+=w[at+h*4+o]*hid[h];if(1/(1+Math.exp(-s))>.5)bits|=1<<o}
+return bits;
+}
+// One SGD step with momentum for the four key logits, the same fit tas/polytrack_brain.py makes.
+function brainLearn(pol,x,y,hid,vel,lr){
+const ni=pol.in,nh=pol.hid,w=pol.w,at=ni*nh+nh,d=new Float64Array(4),dh=new Float64Array(nh);
+for(let h=0;h<nh;h++){let s=w[ni*nh+h];for(let i=0;i<ni;i++)s+=w[i*nh+h]*x[i];hid[h]=Math.tanh(s)}
+for(let o=0;o<4;o++){let s=w[at+nh*4+o];for(let h=0;h<nh;h++)s+=w[at+h*4+o]*hid[h];const p=1/(1+Math.exp(-Math.max(-30,Math.min(30,s))));d[o]=p-((y>>o)&1?1:0)}
+for(let h=0;h<nh;h++){let acc=0;const base=at+h*4;for(let o=0;o<4;o++){acc+=d[o]*w[base+o];vel[base+o]=.9*vel[base+o]-lr*d[o]*hid[h];w[base+o]+=vel[base+o]}dh[h]=acc*(1-hid[h]*hid[h])}
+for(let h=0;h<nh;h++){const idx=ni*nh+h;vel[idx]=.9*vel[idx]-lr*dh[h];w[idx]+=vel[idx];
+for(let i=0;i<ni;i++){const k=i*nh+h;vel[k]=.9*vel[k]-lr*dh[h]*x[i];w[k]+=vel[k]}}
+}
+// The keys the network pressed, as toggles: the run was driven, not edited.
+function brainEventsOf(log){
+const out=[];let prev=0;
+for(const row of log||[]){
+const f=Math.max(0,Math.round(row[0])),bits=row[1]|0;
+for(const pair of [[1,"up"],[2,"right"],[4,"down"],[8,"left"]])if((bits^prev)&pair[0])out.push({f:f,k:pair[1],on:!!(bits&pair[0])});
+prev=bits}
+return out.sort(((a,b)=>a.f-b.f));
+}
+// How far around the checkpoint ring a driven run got: the same measure the terminal trainer
+// scores with, so a run that gets closer to the next gate is worth more than one that survives
+// going nowhere.
+function brainLapOf(log,gates){
+const pts=[];
+for(const g of gates||[])if(g&&isFinite(g[0])&&isFinite(g[1]))pts.push([+g[0],+g[1]]);
+if(pts.length<2){let cp=0;for(const row of log||[])cp=Math.max(cp,row[4]|0);return Math.min(1,cp/8)}
+const segs=[];let total=0;
+for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.sqrt(dx*dx+dz*dz);segs.push({ax:a[0],az:a[1],ux:len?dx/len:0,uz:len?dz/len:0,len:len,at:total});total+=len}
+if(!(total>0))return 0;
+let best=0;
+for(const row of log||[]){
+const x=+row[2],z=+row[3];if(!isFinite(x)||!isFinite(z))continue;
+let at=0,near=Infinity;
+for(const s of segs){const wx=x-s.ax,wz=z-s.az;let t=s.len>1e-9?(wx*s.ux+wz*s.uz)/s.len:0;t=t<0?0:t>1?1:t;const ox=wx-t*s.ux*s.len,oz=wz-t*s.uz*s.len,d=ox*ox+oz*oz;if(d<near){near=d;at=(s.at+t*s.len)/total}}
+if(at>best)best=at}
+return best;
+}
+// A grid over the track positions of the copied run: any state the network drives can find the
+// nearest state of the run and take its keys as the right answer.
+function brainSeedIndex(flat,count){
+const cell=4,map=Object.create(null);
+for(let i=0;i<count;i++){const at=i*(BRAIN_IN+1),x=flat[at+1]*1000,z=flat[at+2]*1000;if(!isFinite(x)||!isFinite(z))continue;
+const k=Math.floor(x/cell)+","+Math.floor(z/cell);(map[k]=map[k]||[]).push(i)}
+return {cell:cell,map:map};
+}
+function brainNearest(index,flat,x,z){
+const c=index.cell,ix=Math.floor(x/c),iz=Math.floor(z/c);
+let best=-1,bd=Infinity;
+for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+const list=index.map[(ix+dx)+","+(iz+dz)];if(!list)continue;
+for(const i of list){const at=i*(BRAIN_IN+1),ex=flat[at+1]*1000-x,ez=flat[at+2]*1000-z,d=ex*ex+ez*ez;if(d<bd){bd=d;best=at}}
+}
+return best<0?null:best;
+}
+async function brainWorker(){
+const w=await verifyWorker();
+if(!w||"function"!=typeof w.postMessage)throw new Error(tr("No simulation worker yet \u2014 start a race once, then the game has a physics worker."));
+const ok=await new Promise((function(resolve){
+const to=setTimeout((function(){w.removeEventListener("message",on);resolve(!1)}),1500);
+function on(ev){const d=ev&&ev.data;if(!d||!("ptBrainNow" in d))return;clearTimeout(to),w.removeEventListener("message",on),resolve(!0)}
+w.addEventListener("message",on);w.postMessage({ptBrainAsk:1});
+}));
+if(!ok)throw new Error(tr("This build's physics worker has no brain hook \u2014 reload the page, or use the build that ships the worker."));
+return w;
+}
+// One whole run through the worker's fast Verify path: `trace` records what the car saw and
+// which keys the run held; `drive` lets a network drive and returns the keys it pressed.
+async function brainEpisode(trackId,recording,cap,cfg){
+const w=await brainWorker();
+w.postMessage({ptTrain:cfg});
+const res=await postVerify(trackId,recording,cap,4000+Math.floor(900*Math.random()),w);
+const dump=await new Promise((function(resolve,reject){
+const to=setTimeout((function(){w.removeEventListener("message",on);reject(new Error(tr("The physics worker did not answer the training request.")))}),15000);
+function on(ev){const d=ev&&ev.data;if(!d||!d.ptTrainDump)return;clearTimeout(to),w.removeEventListener("message",on),resolve(d.ptTrainDump)}
+w.addEventListener("message",on);w.postMessage({ptTrainDump:1});
+}));
+w.postMessage({ptTrain:{mode:null}});
+return {res:res,dump:dump};
+}
+async function brainPut(trackId,best,seed,runs){
+const frames=best.finished?Math.max(1,best.frames):0;
+const recording=frames?encodeMoves(brainEventsOf(best.log)):"";
+const brain={version:1,trackId:trackId,inputs:BRAIN_IN,hidden:BRAIN_HID,weights:Array.from(best.policy.w,(v=>+Number(v).toFixed(6))),runs:runs|0,bestMs:frames,bestRecording:recording,template:{polyMod:1,trackId:trackId,frames:Math.max(1,Math.round(seed.frames)),source:"browser training",carStyle:(ownProfile()||{}).carStyle||"",cheatSpeed:cheatState().speed,cheatGrip:cheatState().grip,src:"mine"}};
+const res=await fetch(brainBase()+"/v1/brain",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({trackId:trackId,brain:brain,runs:runs|0,bestMs:frames||null})});
+if(!res.ok)throw new Error("brain store http "+res.status);
+return {brain:brain,frames:frames,recording:recording};
+}
+Object.assign(DE,{"Learning from the run the network drove\u2026":"Aus der selbst gefahrenen Fahrt lernen\u2026","checkpoints":"Checkpoints"," checkpoints. Train more generations, or pick a cleaner seed run.":" Checkpoints. Trainiere mehr Generationen oder nimm eine saubere Ausgangsfahrt.",", so the next runs can cross it.":", damit die n\u00e4chsten Fahrten sie \u00fcberqueren k\u00f6nnen.","The run reached the last gate but not the line \u2014 the cap is now ":"Die Fahrt erreichte das letzte Tor, aber nicht die Linie \u2014 das Limit ist jetzt ","Generations":"Generationen","Train here":"Hier trainieren","Stop training":"Training stoppen","Open the best driven run in the Move editor":"Die beste gefahrene Fahrt im Fahrt-Editor \u00f6ffnen","AI driver":"KI-Fahrer","Loading a run for this track\u2026":"Eine Fahrt f\u00fcr diese Strecke wird geladen\u2026","Tracing the run through the physics\u2026":"Die Fahrt wird durch die Physik nachgespielt\u2026","This run does not finish with the car speed and grip the game runs now \u2014 set the Cheats to the run's values first.":"Diese Fahrt erreicht mit dem aktuell laufenden Tempo und Grip das Ziel nicht \u2014 stelle die Cheats zuerst auf die Werte der Fahrt.","The physics worker returned no training data.":"Der Physik-Worker hat keine Trainingsdaten geliefert.","Copied ":"\u00dcbernommen: "," frames, learning the keys\u2026":" Frames, die Tasten werden gelernt\u2026","Driving the first run\u2026":"Die erste Fahrt wird gefahren\u2026","Generation ":"Generation ","runs":"Fahrten","Drive finished in ":"Fahrt im Ziel in "," \u2014 the brain is saved. Open the run to submit it.":" \u2014 der KI-Fahrer ist gespeichert. \u00d6ffne die Fahrt, um sie einzureichen.","No run finished yet \u2014 the best one reached ":"Noch keine Fahrt im Ziel \u2014 die beste erreichte ","% of the lap. Train more generations, or pick a cleaner seed run.":" % der Runde. Trainiere mehr Generationen oder nimm eine saubere Ausgangsfahrt.","The driven run is in the Move editor \u2014 Simulate it, then submit.":"Die gefahrene Fahrt liegt im Fahrt-Editor \u2014 simuliere sie, dann reiche sie ein.","The physics worker did not answer the training request.":"Der Physik-Worker hat die Trainingsanfrage nicht beantwortet.","This build's physics worker has no brain hook \u2014 reload the page, or use the build that ships the worker.":"Der Physik-Worker dieses Builds hat keinen KI-Haken \u2014 lade die Seite neu oder nutze den Build, der den Worker mitliefert.","Training stays in this page: it traces a finished run through the physics worker, copies its keys, then drives generations of a small network on the same worker and keeps the best. The best brain is saved to the brain store, and its best run can be opened in the Move editor and submitted. It needs the packaged worker, so it runs in the web, desktop and Android builds.":"Das Training bleibt in dieser Seite: eine Fahrt im Ziel wird durch den Physik-Worker nachgespielt, ihre Tasten werden kopiert, dann f\u00e4hrt der Worker Generationen eines kleinen Netzes und beh\u00e4lt das beste. Der beste KI-Fahrer wird im KI-Speicher gesichert, und seine beste Fahrt l\u00e4sst sich im Fahrt-Editor \u00f6ffnen und einreichen. Es braucht den mitgelieferten Worker, l\u00e4uft also in den Web-, Desktop- und Android-Builds."});
+function brainBestText(b){return b.finished?fmtTime(b.frames):(b.cp|0)+" "+tr("checkpoints")}
 function buildBrainTab(pane){
 const sel=document.createElement("select");sel.className="pt-num",sel.style.width="100%";
 const tracks=optTrackList();
@@ -2228,7 +2335,7 @@ refresh.type="button",drive.type="button",stop.type="button";
 drive.disabled=!0,stop.disabled=!window.__ptBrainOn;
 row.appendChild(refresh),row.appendChild(drive),row.appendChild(stop);
 pane.appendChild(info),pane.appendChild(row),pane.appendChild(status);
-pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here."));
+pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here \u2014 or train it here, below."));
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
 let meta=null;
 const paint=async()=>{
@@ -2247,6 +2354,124 @@ if(b.trackId&&curTrack.id&&b.trackId!==curTrack.id){say(tr("This brain belongs t
 if(Math.abs(trained-now)>0.001){say(tr("The brain was trained at a different car speed \u2014 set Cheats to that speed first."),!0);return}
 brainArm(b);stop.disabled=!1;say("",!1)}));
 stop.addEventListener("click",(ev=>{ev.preventDefault();brainOff();stop.disabled=!0}));
+// ---- train in this page: copy a finished run, then let the worker drive generations ----
+const trainRow=el("div","pt-row"),genIn=document.createElement("input");
+[genIn.type,genIn.className,genIn.min,genIn.max,genIn.step,genIn.value,genIn.title]=["number","pt-num","1","60","1","6",tr("Generations")];
+genIn.style.width="64px";
+const trainBtn=el("button","pt-mini",tr("Train here")),tStop=el("button","pt-mini",tr("Stop training"));
+trainBtn.type="button",tStop.type="button",tStop.disabled=!0;
+trainRow.appendChild(el("span","pt-label",tr("Generations"))),trainRow.appendChild(genIn),trainRow.appendChild(trainBtn),trainRow.appendChild(tStop);
+pane.appendChild(trainRow);
+const tCount=el("div","pt-count",""),tStatus=el("div","pt-status","");
+pane.appendChild(tCount),pane.appendChild(tStatus);
+const openRun=el("button","pt-wide pt-secondary",tr("Open the best driven run in the Move editor"));
+openRun.type="button",openRun.style.display="none";pane.appendChild(openRun);
+pane.appendChild(el("div","pt-hint",tr("Training stays in this page: it traces a finished run through the physics worker, copies its keys, then drives generations of a small network on the same worker and keeps the best. The best brain is saved to the brain store, and its best run can be opened in the Move editor and submitted. It needs the packaged worker, so it runs in the web, desktop and Android builds.")));
+const tsay=(t,on)=>{tStatus.textContent=t||"",tStatus.classList.toggle("on",!!t)};
+let training=null,trained=null;
+const trainGo=async()=>{
+const id=sel.value||curTrack.id;
+if(!id)throw new Error(tr("Open the track you want to drive first."));
+const gens=Math.max(1,Math.min(60,Math.floor(Number(genIn.value))||6));
+training={stop:!1,gen:0,gens:gens,runs:0};
+trainBtn.disabled=!0,tStop.disabled=!1,openRun.style.display="none",trained=null;
+tsay(tr("Loading a run for this track\u2026"),!1);
+let seed;
+if(moveRun&&moveRun.trackId===id&&moveRun.events.length)seed={trackId:id,recording:encodeMoves(moveRun.events),frames:Math.max(1,moveRun.frames)};
+else{await loadBestRunFor(id);seed={trackId:id,recording:encodeMoves(moveRun.events),frames:Math.max(1,moveRun.frames)}}
+let cap=Math.max(4000,Math.ceil(seed.frames*1.25));
+tsay(tr("Tracing the run through the physics\u2026"),!1);
+const trace=await brainEpisode(id,seed.recording,cap,{mode:"trace",stride:1});
+if(!trace.res.finished)throw new Error(tr("This run does not finish with the car speed and grip the game runs now \u2014 set the Cheats to the run's values first."));
+const flat=trace.dump.flat,count=trace.dump.count|0;
+if(!count)throw new Error(tr("The physics worker returned no training data."));
+tsay(tr("Copied ")+count+tr(" frames, learning the keys\u2026"),!1);
+await new Promise((r=>setTimeout(r,0)));
+const pol=brainNewPolicy(),hid=new Float64Array(BRAIN_HID),vel=new Float64Array(pol.w.length),order=new Int32Array(count);
+for(let i=0;i<count;i++)order[i]=i;
+const limit=Math.min(count,12000);
+for(let ep=0;ep<10&&!training.stop;ep++){
+for(let i=count-1;i>0;i--){const j=Math.floor(Math.random()*(i+1)),t=order[i];order[i]=order[j],order[j]=t}
+for(let k=0;k<limit;k++){const at=order[k]*(BRAIN_IN+1),y=flat[at+BRAIN_IN]|0,x=new Float64Array(BRAIN_IN);for(let i=0;i<BRAIN_IN;i++)x[i]=flat[at+i];brainLearn(pol,x,y,hid,vel,.01)
+// The same state with a small error, so the copied keys still hold a little off the line:
+// without it a clone that drifts two metres never saw what to do about it.
+x[1]+=(Math.random()-.5)*.002;x[2]+=(Math.random()-.5)*.002;x[0]+=(Math.random()-.5)*.02;
+brainLearn(pol,x,y,hid,vel,.01)}
+if(training.stop)break;
+}
+let acc=0,tot=0,keys=0;
+for(let i=0;i<count;i++)if(flat[i*(BRAIN_IN+1)+BRAIN_IN])keys++;
+for(let i=0;i<count;i+=5){const at=i*(BRAIN_IN+1),x=new Float64Array(BRAIN_IN);for(let j=0;j<BRAIN_IN;j++)x[j]=flat[at+j];const y=flat[at+BRAIN_IN]|0,p=brainBitsOf(pol,x);for(let o=0;o<4;o++){acc+=((p>>o)&1)===((y>>o)&1)?1:0;tot++}}
+let xmin=9e9,xmax=-9e9,zmin=9e9,zmax=-9e9,kinds={};
+for(let i=0;i<count;i++){const at=i*(BRAIN_IN+1);xmin=Math.min(xmin,flat[at+1]),xmax=Math.max(xmax,flat[at+1]),zmin=Math.min(zmin,flat[at+2]),zmax=Math.max(zmax,flat[at+2]),kinds[flat[at+BRAIN_IN]|0]=1}
+window.__ptTrainInfo={count:count,acc:+(acc/Math.max(1,tot)).toFixed(3),keys:keys,first:Array.from(flat.slice(0,BRAIN_IN+1)).map((v=>+v.toFixed(3))),xr:[+xmin.toFixed(2),+xmax.toFixed(2)],zr:[+zmin.toFixed(2),+zmax.toFixed(2)],kinds:Object.keys(kinds).length};
+const gates=((await simTrack(id)).gates||[]).map((g=>[g.x,g.z]));
+const seedIndex=brainSeedIndex(flat,count);
+const evalOne=async(candidate)=>{
+training.runs++;
+const ep=await brainEpisode(id,seed.recording,cap,{mode:"drive",policy:candidate,stride:1});
+const lap=brainLapOf(ep.dump.log,gates);
+let cpMax=0;
+for(const c of ep.res.checkpoints||[])cpMax=Math.max(cpMax,c.index|0);
+const last=ep.dump.log&&ep.dump.log.length?ep.dump.log[ep.dump.log.length-1]:null;
+const frames=ep.res.finished?Math.max(1,Math.round(ep.res.frames)-1):Math.max(1,last?Math.round(last[0])+1:1);
+window.__ptBrainEval={frames:frames,finished:!!ep.res.finished,raw:ep.res.frames,lap:+lap.toFixed(3),cp:last?last[4]:0,cps:(ep.res.checkpoints||[]).length,cpFrames:(ep.res.checkpoints||[]).map((c=>c.frame)),logLen:ep.dump.log.length,head:ep.dump.log.slice(0,3),tail:ep.dump.log.slice(-3)};
+// Checkpoints in order are what a run really wins; the ring position and the frame count only
+// break ties, so a car that circles near the start cannot outscore one that got a corner further.
+return {score:ep.res.finished?1e9-frames:cpMax*1e6+lap*1e4+Math.min(frames,120000)/1000,lap:lap,cp:cpMax,frames:frames,finished:!!ep.res.finished,log:ep.dump.log,policy:candidate};
+};
+tsay(tr("Driving the first run\u2026"),!1);
+let best=await evalOne(pol);
+tCount.textContent=tr("Generation ")+0+"/"+gens+" \u00b7 "+training.runs+" "+tr("runs")+" \u00b7 "+brainBestText(best);
+tsay("",!1);
+// A run that reaches the last gate and never crosses the line was cut off, not beaten: a lap
+// that is all the way round scores the same for every crasher, so a longer cap is the only way
+// the search can tell a finish from a stop one corner early.
+const capMax=Math.min(seed.frames*4,cap*3);
+for(let g=0;g<gens&&!training.stop;g++){
+const sigma=Math.max(.01,.15/(1+g/6));
+for(let c=0;c<6&&!training.stop;c++){
+const w=new Float64Array(best.policy.w.length);
+for(let i=0;i<w.length;i++)w[i]=best.policy.w[i]+sigma*brainGauss();
+const r=await evalOne({in:BRAIN_IN,hid:BRAIN_HID,w:w});
+if(r.score>best.score+1e-9)best=r;
+tCount.textContent=tr("Generation ")+(g+1)+"/"+gens+" \u00b7 "+training.runs+" "+tr("runs")+" \u00b7 "+brainBestText(best);
+}
+training.gen=g+1;
+// Learn from the states the network drove itself: each one is answered with the keys the copied
+// run held at the nearest state on the track. The trace alone only ever shows the states of a
+// perfect run, so the clone never sees what to do after it drifts off it.
+if(!training.stop&&best.log&&best.log.length){
+tsay(tr("Learning from the run the network drove\u2026"),!1);
+const pol2={in:BRAIN_IN,hid:BRAIN_HID,w:new Float64Array(best.policy.w)},h2=new Float64Array(BRAIN_HID),v2=new Float64Array(pol2.w.length),rows=best.log;
+for(let ep=0;ep<2;ep++){
+for(let i=0;i<Math.min(count,4000);i++){const at=((i*7919+ep*13)%count)*(BRAIN_IN+1),x=new Float64Array(BRAIN_IN);for(let j=0;j<BRAIN_IN;j++)x[j]=flat[at+j];brainLearn(pol2,x,flat[at+BRAIN_IN]|0,h2,v2,.008)}
+for(let i=0;i<rows.length;i+=2){const row=rows[i],near=brainNearest(seedIndex,flat,row[2],row[3]);if(null==near)continue;const x=new Float64Array(BRAIN_IN);for(let j=0;j<BRAIN_IN;j++)x[j]=row[5+j];brainLearn(pol2,x,flat[near+BRAIN_IN]|0,h2,v2,.008)}
+}
+const r2=await evalOne(pol2);
+if(r2.score>best.score+1e-9)best=r2;
+tCount.textContent=tr("Generation ")+(g+1)+"/"+gens+" \u00b7 "+training.runs+" "+tr("runs")+" \u00b7 "+brainBestText(best);
+}
+if(!best.finished&&best.cp>=(gates.length||8)-1&&cap<capMax){const next=Math.min(capMax,Math.round(cap*1.5));if(next>cap){cap=next;tsay(tr("The run reached the last gate but not the line \u2014 the cap is now ")+fmtTime(cap)+tr(", so the next runs can cross it."),!1)}}
+}
+const saved=await brainPut(id,best,seed,training.runs);
+trained={trackId:id,frames:saved.frames,recording:saved.recording};
+meta={brain:saved.brain,runs:training.runs,bestMs:saved.frames||0};
+info.textContent=trackLabel(id)+" \u2014 "+brainInfo(meta);drive.disabled=!saved.frames;
+if(saved.frames){openRun.style.display="";tsay(tr("Drive finished in ")+fmtTime(saved.frames)+tr(" \u2014 the brain is saved. Open the run to submit it."),!0)}
+else tsay(tr("No run finished yet \u2014 the best one reached ")+(best.cp|0)+tr(" checkpoints. Train more generations, or pick a cleaner seed run."),!0);
+};
+trainBtn.addEventListener("click",(ev=>{ev.preventDefault();
+if(training)return;
+trainGo().catch((err=>tsay((err&&err.message)||String(err),!0))).finally((()=>{training=null;trainBtn.disabled=!1;tStop.disabled=!0}))}));
+tStop.addEventListener("click",(ev=>{ev.preventDefault();if(training)training.stop=!0;tStop.disabled=!0}));
+openRun.addEventListener("click",(ev=>{ev.preventDefault();
+if(!trained)return;
+const t=trained;trained=null;openRun.style.display="none";
+try{loadRun({trackId:t.trackId,source:tr("AI driver"),frames:t.frames,recording:t.recording,carStyle:(ownProfile()||{}).carStyle||"",cheatSpeed:cheatState().speed,cheatGrip:cheatState().grip,src:"mine"});
+tabHooks.Optimize&&tabHooks.Optimize();tabHooks["Move editor"]&&tabHooks["Move editor"]();
+tsay(tr("The driven run is in the Move editor \u2014 Simulate it, then submit."),!0)}
+catch(err){tsay((err&&err.message)||String(err),!0)}}));
 paint();
 }
 
@@ -2982,6 +3207,30 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
