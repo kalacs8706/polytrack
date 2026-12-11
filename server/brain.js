@@ -3,6 +3,7 @@
 //   GET  /v1/brain?trackId=<id>  -> { trackId, brain, runs, bestMs, updatedAt } | null
 //   GET  /v1/brain               -> { tracks: [ { trackId, runs, bestMs, updatedAt } ] }
 //   PUT  /v1/brain               -> { ok: true }   body: { trackId, brain, runs, bestMs }
+//   DELETE /v1/brain?trackId=<id> -> { ok: true, deleted }   (removes one track's brain)
 //
 // `brain` is the JSON tas/polytrack_brain.py writes (weights and the best run it drove), so the
 // next session continues from it instead of starting over. A D1 row per track; the worker also
@@ -13,7 +14,7 @@
 
 const CORS = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, PUT, OPTIONS",
+  "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS",
   "access-control-allow-headers": "content-type, x-brain-key",
   "access-control-max-age": "86400",
 };
@@ -128,6 +129,14 @@ export default {
              updated_at = excluded.updated_at`,
         ).bind(trackId, text, runs, bestMs, Date.now()).run();
         return json({ ok: true, trackId, runs, bestMs });
+      }
+
+      if (req.method === "DELETE") {
+        const body = await readJson(req);
+        const trackId = cleanTrack((body && body.trackId) || url.searchParams.get("trackId") || "");
+        if (!trackId) return json({ error: "missing trackId" }, 400);
+        const info = await env.DB.prepare("DELETE FROM brains WHERE track_id = ?").bind(trackId).run();
+        return json({ ok: true, trackId, deleted: (info.meta && info.meta.changes) || 0 });
       }
 
       return json({ error: "method not allowed" }, 405);

@@ -126,7 +126,10 @@ interrupt is cheap; the in-game **Brain** tab pulls it back and drives with it. 
 your machine, `tas/train_brain_colab.ipynb` runs the same trainer in Colab and keeps everything
 in `MyDrive/polytrack`.
 
-The **Brain** tab also trains the same network in the page (`Train here`): it replays a finished
-run through the simulation worker, copies its keys, then drives generations on that worker and
-saves the best brain to the store. It needs the packaged worker, so it runs in the web, desktop
-and Android builds. A run it finishes can be opened in the Move editor and submitted from there.
+The **Brain** tab drives with a stored brain (`Drive`) and loads the fastest finished run the
+track's board holds into the Move editor (`Load the best run for this track`), where Simulate and
+Submit time it with the game's own physics.
+
+Training stays in the terminal (or Colab): a browser tab cannot check a network over a whole lap
+fast enough to be useful, and the page trainer that was tried here never finished a lap, so it
+was removed.
