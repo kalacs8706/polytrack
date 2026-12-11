@@ -2235,7 +2235,7 @@ refresh.type="button",drive.type="button",stop.type="button";
 drive.disabled=!0,stop.disabled=!window.__ptBrainOn;
 row.appendChild(refresh),row.appendChild(drive),row.appendChild(stop);
 pane.appendChild(info),pane.appendChild(row),pane.appendChild(status);
-pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here."));
+pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here \u2014 or train it here, below."));
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
 let meta=null;
 const paint=async()=>{
