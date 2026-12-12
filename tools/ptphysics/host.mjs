@@ -312,6 +312,13 @@ function spawnCar(entry, recording) {
 // How far around the track a position sits, as a fraction of the lap, on the ring the checkpoint
 // gates make. The trainer scores a driven run by the best ring progress it reached, so a run that
 // gets closer to the next gate is worth more than one that survives longer going nowhere.
+//
+// The car's own checkpoint index says which pair of gates it is between, and the fraction is
+// measured on that segment only. It used to be the nearest point on the whole closed ring, and
+// that is a trap: the ring closes at the start/finish gate, so a car parked at the start line sat
+// closer to the closing segment than to the first one and read 100% of the lap with no checkpoint
+// crossed. That is the best score a crashed run can get, so the search had nothing left to gain
+// and reported "best lap 100%" for thousands of runs without finishing one.
 function ringProgress(gates) {
   const pts = [];
   for (const gate of Array.isArray(gates) ? gates : []) {
@@ -330,17 +337,15 @@ function ringProgress(gates) {
     total += len;
   }
   if (!(total > 0)) return null;
-  return (x, z) => {
-    let at = 0, near = Infinity;
-    for (const seg of segs) {
-      const wx = x - seg.ax, wz = z - seg.az;
-      let t = seg.len > 1e-9 ? (wx * seg.ux + wz * seg.uz) / seg.len : 0;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const ox = wx - t * seg.ux * seg.len, oz = wz - t * seg.uz * seg.len;
-      const d = ox * ox + oz * oz;
-      if (d < near) { near = d; at = (seg.at + t * seg.len) / total; }
-    }
-    return at;
+  const n = segs.length;
+  return (x, z, cp) => {
+    const raw = Number.isFinite(cp) ? Math.floor(cp) : 0;
+    const index = raw < 0 ? 0 : raw >= n ? n - 1 : raw;
+    const seg = segs[index];
+    const wx = x - seg.ax, wz = z - seg.az;
+    let t = seg.len > 1e-9 ? (wx * seg.ux + wz * seg.uz) / seg.len : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return (seg.at + t * seg.len) / total;
   };
 }
 
@@ -399,7 +404,7 @@ function driveRun(entry, opts) {
       // A network that never learned to accelerate would sit at the start line for the whole
       // cap, which is minutes of wasted simulation per candidate. Two seconds in the same spot
       // is a lost run, not a corner.
-      if (lapOf && states.length % 10 === 0) lap = Math.max(lap, lapOf(state.x, state.z));
+      if (lapOf && states.length % 10 === 0) lap = Math.max(lap, lapOf(state.x, state.z, state.cp));
       const previous = states.length > 1 ? states[states.length - 2] : null;
       if (previous && !state.finished) {
         const moved = Math.hypot(state.x - previous.x, state.z - previous.z);
@@ -459,7 +464,7 @@ function driveRun(entry, opts) {
     controls,
     ticks: states.length,
     // Only when the caller supplied a gate ring: otherwise the trainer scores by checkpoints.
-    ...(lapOf ? { progress: last ? Math.max(lap, lapOf(last.x, last.z)) : lap } : {}),
+    ...(lapOf ? { progress: last ? Math.max(lap, lapOf(last.x, last.z, last.cp)) : lap } : {}),
     samples,
   };
 }

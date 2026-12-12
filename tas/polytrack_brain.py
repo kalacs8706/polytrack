@@ -239,9 +239,9 @@ def drive_many(pool, track_id, policies, cap, gates=None):
 def progress_of(result):
     """How far around the lap a run got, as a fraction of the gate ring.
 
-    The host measures it from the car's own positions against the track's checkpoint gates, so it
-    needs no checkpoints to have been crossed: a run that got halfway to the next gate scores
-    halfway up that segment instead of scoring nothing.
+    The host measures it from the car's own positions against the track's checkpoint gates, on the
+    segment between the gate the car last crossed and the next one, so a run that got halfway to
+    the next gate scores halfway up that segment instead of scoring nothing.
     """
     if result.get("progress") is not None:
         return max(0.0, min(1.0, float(result.get("progress") or 0.0)))
@@ -603,6 +603,7 @@ def main(argv=None):
     best_weights = None
     best_score = float("inf")
     best_progress = 0.0
+    best_cp = 0
     try:
         inputs = feature_count(pool)
         if not inputs:
@@ -658,15 +659,18 @@ def main(argv=None):
             if best_frames:
                 return "best " + tas.fmt_time(best_frames)
             if best_progress > 0:
-                return "best lap %d%%" % round(100 * best_progress)
+                return "best lap %d%% at cp %d" % (round(100 * best_progress), best_cp)
             return "best -"
 
         def note(result, weights, score):
             """Remember the best-scoring network, and with it the fastest finished run."""
-            nonlocal best_score, best_frames, best_recording, best_weights, best_progress
+            nonlocal best_score, best_frames, best_recording, best_weights, best_progress, best_cp
             if score < best_score - 1e-9:
                 best_score, best_weights = score, list(weights)
                 best_progress = progress_of(result)
+                reached = [c.get("index") for c in result.get("checkpoints") or []
+                           if isinstance(c.get("index"), int)]
+                best_cp = max(reached) if reached else 0
             if not result.get("finished"):
                 return False
             frames = int(result.get("frames") or 0)
