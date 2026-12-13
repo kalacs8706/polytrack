@@ -776,6 +776,81 @@ span.textContent=tr("Board:")+" "+tr(copyBoard());
 btn.textContent=tr("Switch to ")+tr("public"===boardSrc?"Private":"Public");
 btn.title=tr("The game's leaderboard follows this switch \u2014 reopen it to load the new board, and a finished run is sent to the board it names.");
 }catch(e){}}
+// The car a driver raced in travels with the entry as a car style string. Writing it into the
+// profile on this machine is all it takes to wear it, and the game reads the profile on load,
+// so the reload is what makes the car change on screen.
+function ledNote(root,text){try{const m=root&&root.querySelector(".pt-pagemsg");if(m)m.textContent=text||""}catch(e){}}
+function copyVehicle(root,en,btn){
+try{
+const key=ownProfileKey();
+if(!key)return ledNote(root,tr("No profile selected \u2014 pick a driver slot first."));
+if(!en||"string"!=typeof en.carStyle||!en.carStyle)return ledNote(root,tr("That run has no car style stored."));
+const p=JSON.parse(localStorage.getItem(key)||"null");
+if(!p||"object"!=typeof p)return ledNote(root,tr("No profile selected \u2014 pick a driver slot first."));
+p.carStyle=en.carStyle;
+localStorage.setItem(key,JSON.stringify(p));
+ledNote(root,tr("Copied the car of ")+(en.nickname||"?")+tr(" \u2014 reload (F5) to see it"));
+if(btn){btn.textContent=tr("Copied");setTimeout((()=>{try{btn.textContent=tr("Copy vehicle")}catch(e){}}),2500)}
+}catch(e){ledNote(root,tr("Copy failed: ")+((e&&e.message)||e))}}
+// The game pages its board 20 rows at a time and only draws the pages next to the current one,
+// so page 400 is 399 clicks. This bar takes a page number and presses the game's own arrows,
+// which keeps the row numbers, the highlight and the rows themselves the game's own.
+let ledJumping=0;
+function ledPageNow(root){
+const b=root.querySelector(".pages button.page.selected"),n=b?parseInt(b.textContent,10):1;
+return Number.isFinite(n)&&n>=1?n:1}
+async function jumpLedPage(root){
+if(ledJumping)return;
+const bar=root.querySelector(".pt-pagebar");
+if(!bar)return;
+const inp=bar.querySelector("input"),go=bar.querySelector(".pt-pagego");
+if(!inp||!go)return;
+const want=Math.max(1,Math.min(5000,parseInt(inp.value||"1",10)||1));
+ledJumping=1,go.disabled=!0,go.style.opacity=".5";
+try{
+let step=0,ended=!1;
+while(step++<6000){
+const now=ledPageNow(root);
+if(now===want)break;
+const pages=root.querySelector(".pages");if(!pages)break;
+const list=pages.querySelectorAll("button");if(!list.length)break;
+const arrow=now<want?list[list.length-1]:list[0];
+if(!arrow||arrow.disabled){ended=!0;break}
+arrow.click();
+if(0===step%8)ledNote(root,tr("to page ")+(now<want?now+1:now-1)+"\u2026");
+await new Promise((r=>setTimeout(r,20)));
+}
+const end=ledPageNow(root);
+const done=ended?tr("The board ends at page ")+end:end===want?tr("loading page ")+want+"\u2026":tr("stopped at page ")+end;
+ledNote(root,done);
+setTimeout((()=>{try{const m=root.querySelector(".pt-pagemsg");if(m&&m.textContent===done)m.textContent=""}catch(e){}}),4000);
+}catch(e){ledNote(root,tr("Jump failed: ")+((e&&e.message)||e))}
+finally{ledJumping=0,go.disabled=!1,go.style.opacity=""}}
+function syncPageBar(root){
+try{
+if(!root||!root.querySelector(".pages"))return;
+let bar=root.querySelector(".pt-pagebar");
+if(!bar){
+bar=document.createElement("div");bar.className="pt-pagebar";
+bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:6px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color)";
+const lbl=document.createElement("span");lbl.textContent=tr("Page");
+const inp=document.createElement("input");inp.type="number";inp.min="1";inp.step="1";inp.title=tr("Type a page number and press Jump");
+inp.style.cssText="width:76px;padding:2px 4px;border:1px solid rgba(255,255,255,.32);border-radius:4px;background:rgba(255,255,255,.14);color:inherit;font:inherit;font-size:14px;line-height:1.5;text-align:center";
+const go=document.createElement("button");go.type="button";go.className="pt-pagego";go.textContent=tr("Jump");
+go.style.cssText="padding:3px 10px;border:1px solid rgba(255,255,255,.32);border-radius:4px;background:rgba(255,255,255,.14);color:inherit;font:inherit;font-size:14px;line-height:1.5;cursor:pointer;white-space:nowrap";
+const msg=document.createElement("span");msg.className="pt-pagemsg";
+msg.style.cssText="opacity:.7;font-size:13px;white-space:nowrap";
+const jump=e=>{e&&(e.preventDefault(),e.stopPropagation()),jumpLedPage(root)};
+go.addEventListener("click",jump);
+inp.addEventListener("click",(e=>e.stopPropagation()));
+inp.addEventListener("keydown",(e=>{"Enter"===e.key&&jump(e)}));
+bar.addEventListener("click",(e=>e.stopPropagation()));
+bar.appendChild(lbl),bar.appendChild(inp),bar.appendChild(go),bar.appendChild(msg);
+root.insertBefore(bar,root.querySelector(".container")||null)}
+const inp=bar.querySelector("input");
+if(document.activeElement!==inp)inp.placeholder=String(ledPageNow(root));
+}catch(e){}}
+Object.assign(DE,{"Copy vehicle":"Fahrzeug kopieren","Copy this driver's car onto your profile":"Das Auto dieses Fahrers auf dein Profil kopieren","That run has no car style stored.":"Zu dieser Fahrt ist kein Auto gespeichert.","Copied the car of ":"Auto \u00fcbernommen von "," \u2014 reload (F5) to see it":" \u2014 lade neu (F5), um es zu sehen.","Copied":"Kopiert","Page":"Seite","Jump":"Springen","Type a page number and press Jump":"Seitennummer eingeben und Springen dr\u00fccken","to page ":"bis Seite ","loading page ":"Lade Seite ","stopped at page ":"Gestoppt auf Seite ","The board ends at page ":"Die Rangliste endet auf Seite ","Jump failed: ":"Springen fehlgeschlagen: "});
 function annotateLeaderboard(){
 try{
 // Which board the badges come from is the one the header switch names, so the rows the game
@@ -783,6 +858,7 @@ try{
 const base=copyBase();
 const root=document.querySelector(".leaderboard-ui");if(!root)return;
 syncLeaderboardBoard(root);
+syncPageBar(root);
 if(!base||!curTrack.id)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
@@ -818,7 +894,17 @@ for(let i=0;i<rows.length;i++){
     arm.style.cssText="display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid rgba(120,200,255,.6);border-radius:3px;background:rgba(90,170,255,.28);color:#cfe6ff;font:inherit;font-size:11px;line-height:1.5;white-space:nowrap;vertical-align:middle;cursor:pointer";
     arm.addEventListener("click",(function(ev){ev.preventDefault();ev.stopPropagation();armAutopilot(arm.__ptEntry)}));
     row.appendChild(arm)}
-  arm.__ptEntry=e}
+  arm.__ptEntry=e;
+  let cp=row.querySelector(".pt-copycar");
+  if(!cp){
+    cp=document.createElement("button");cp.type="button";cp.className="pt-copycar";cp.textContent=tr("Copy vehicle");
+    cp.title=tr("Copy this driver's car onto your profile");
+    // A row is a fixed 100px box, so inline content lands under it and is clipped away. The row
+    // is already position:relative, which is what lets the button sit in its bottom right.
+    cp.style.cssText="position:absolute;right:12px;bottom:8px;padding:2px 8px;border:1px solid rgba(180,255,170,.55);border-radius:3px;background:rgba(120,255,140,.22);color:#d6ffd9;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer";
+    cp.addEventListener("click",(function(ev){ev.preventDefault();ev.stopPropagation();copyVehicle(root,cp.__ptEntry,cp)}));
+    row.appendChild(cp)}
+  cp.__ptEntry=e}
 }catch(e){}}
 setInterval(annotateLeaderboard,1200);
 
@@ -832,16 +918,18 @@ function apiJson(path,opt){return apiJsonAt(APIBASE,path,opt)}
 const COPY_PREFIX="polytrack_v5_prod_",COPY_SLOT=COPY_PREFIX+"user_slot";
 Object.assign(DE,{"Copy run":"Fahrt \u00fcbernehmen","Copy a leaderboard run":"Ranglisten-Fahrt \u00fcbernehmen","Copy":"\u00dcbernehmen","Copy this run onto your profile":"Diese Fahrt auf dein Profil \u00fcbernehmen","Loads that run's stored replay into the Move editor, so you can change the inputs and the time before you submit it to the leaderboard.":"L\u00e4dt die gespeicherte Wiederholung dieser Fahrt in den Fahrt-Editor, damit du Eingaben und Zeit vor dem Senden \u00e4ndern kannst.","Reopen the leaderboard to see it.":"\u00d6ffne die Rangliste neu, um ihn zu sehen.","No leaderboard entries for this track yet.":"F\u00fcr diese Strecke gibt es noch keine Ranglisten-Eintr\u00e4ge.","Loading leaderboard\u2026":"Rangliste wird geladen\u2026","No profile selected \u2014 pick a driver slot first.":"Kein Profil gew\u00e4hlt \u2014 w\u00e4hle zuerst einen Fahrerplatz.","No track selected.":"Keine Strecke gew\u00e4hlt.","Copying ":"\u00dcbernehme ","Copied ":"\u00dcbernommen ","Copy failed: ":"\u00dcbernehmen fehlgeschlagen: "});
 Object.assign(DE,{"Remove all accounts on this machine":"Alle Konten auf diesem Rechner entfernen","No accounts on this machine":"Keine Konten auf diesem Rechner"," account on this machine":" Konto auf diesem Rechner"," accounts on this machine":" Konten auf diesem Rechner","Really remove ":"Wirklich ","account":"Konto","accounts":"Konten","?":"?","Press again to remove every account from this browser.":"Noch einmal dr\u00fccken, um jedes Konto aus diesem Browser zu entfernen.","Removed ":"Entfernt: "," \u2014 reload the game (F5) to start with a fresh profile.":" \u2014 lade das Spiel neu (F5), um mit einem frischen Profil zu starten."});
-function ownProfile(){
+function ownProfileKey(){
 try{
-const read=slot=>{if(!Number.isSafeInteger(slot)||slot<0)return null;const p=JSON.parse(localStorage.getItem(COPY_PREFIX+"user_"+slot)||"null");return p&&"object"==typeof p&&"string"==typeof p.token&&p.token?p:null};
+const ok=k=>{if(!k)return!1;const p=JSON.parse(localStorage.getItem(k)||"null");return!!(p&&"object"==typeof p&&"string"==typeof p.token&&p.token)};
+const at=slot=>Number.isSafeInteger(slot)&&slot>=0?COPY_PREFIX+"user_"+slot:null;
 // The game only writes the slot key once there is more than one profile, so a fresh install
 // has none: fall back to slot 0 (its default) and then to whatever profile is stored.
-let p=read(activeSlot());if(p)return p;
-p=read(0);if(p)return p;
-for(let i=0;i<localStorage.length;i++){const m=/^(?:.*_)?user_(\d+)$/.exec(localStorage.key(i)||"");if(m&&(p=read(Number(m[1]))))return p}
+const live=at(activeSlot());if(ok(live))return live;
+const zero=at(0);if(ok(zero))return zero;
+for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i)||"";if(/^(?:.*_)?user_\d+$/.test(k)&&ok(k))return k}
 return null
 }catch(e){return null}}
+function ownProfile(){try{const k=ownProfileKey();return k?JSON.parse(localStorage.getItem(k)||"null"):null}catch(e){return null}}
 function buildCopyTab(pane){
 if(!APIBASE){pane.appendChild(el("div","pt-hint","The copy tool needs the self-hosted server (web build only)."));return}
 const head=el("div","pt-row"),count=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini","Refresh");
