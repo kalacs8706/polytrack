@@ -869,14 +869,18 @@ clearTimeout(ledActsHide);
 if(!en)return hideRowActs();
 ledActsRoot=root;
 bar.textContent="";
+// The whole menu is drawn in game units and then scaled to the screen, so a fixed px font gets
+// tiny on a phone. Size the bar from the row's own font, so it stays as readable as the rows.
+const rowFs=Math.max(12,Math.round(parseFloat(getComputedStyle(row).fontSize)||13));
+const barFs=Math.max(12,Math.round(rowFs*0.8));
 const who=document.createElement("span");
 const nm=row.querySelector(".name-container .name");
 who.textContent=(nm&&nm.textContent)||en.nickname||"?";
-who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;opacity:.85";
+who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+Math.round(rowFs*0.85)+"px;opacity:.85";
 bar.appendChild(who);
 const mk=(text,title,css,fn)=>{
 const b=document.createElement("button");b.type="button";b.textContent=text;b.title=title;
-b.style.cssText="padding:3px 9px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer"+(TOUCH?";padding:7px 12px;font-size:14px":"")+css;
+b.style.cssText="flex:0 0 auto;padding:"+Math.round(barFs*0.42)+"px "+Math.round(barFs*0.55)+"px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:"+barFs+"px;line-height:1.4;white-space:nowrap;cursor:pointer"+css;
 b.addEventListener("click",(ev=>{ev.preventDefault();ev.stopPropagation();fn(b)}));
 bar.appendChild(b);return b};
 const label=cheatBadgeText(en);
@@ -888,7 +892,7 @@ const sel=row.classList.contains("selected");
 mk(sel?"\u2713 "+tr("Opponent"):"+ "+tr("Opponent"),tr(sel?"Remove this driver from the race":"Race against this driver as an opponent"),sel?";border:1px solid rgba(160,255,160,.7);background:rgba(90,220,120,.3);color:#dbffdb":";border:1px solid rgba(255,255,255,.38);background:rgba(255,255,255,.14);color:#fff",(b=>{row.click();const now=row.classList.contains("selected");b.textContent=(now?"\u2713 ":"+ ")+tr("Opponent");b.title=tr(now?"Remove this driver from the race":"Race against this driver as an opponent")}));
 mk("\u23f5 "+tr("Autopilot"),tr("Drive this run with autopilot"),";border:1px solid rgba(120,200,255,.6);background:rgba(90,170,255,.28);color:#cfe6ff",(()=>armAutopilot(en)));
 mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1px solid rgba(180,255,170,.55);background:rgba(120,255,140,.22);color:#d6ffd9",(b=>copyVehicle(root,en,b)));
-mk("\u00d7",tr("Close"),";padding:3px 7px;opacity:.75",(()=>hideRowActs()));
+mk("\u00d7",tr("Close"),";padding:"+Math.round(barFs*0.42)+"px "+Math.round(barFs*0.5)+"px;opacity:.75",(()=>hideRowActs()));
 bar.style.display="flex";
 actsSpace(root,!0)}
 // A stripe on every cheated row, always visible: the left gutter of a row is empty (the picture
@@ -3164,6 +3168,10 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
 
 
 
