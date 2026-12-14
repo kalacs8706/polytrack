@@ -886,6 +886,22 @@ mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1p
 mk("\u00d7",tr("Close"),";padding:3px 7px;opacity:.75",(()=>hideRowActs()));
 bar.style.display="flex";
 actsSpace(root,!0)}
+// A stripe on every cheated row, always visible: the left gutter of a row is empty (the picture
+// starts 20px in), so an 18px band there marks the run without covering rank, time, name or date.
+function markCheatRow(row,en){
+try{
+if(!row||!row.style)return;
+const txt=en?cheatBadgeText(en):"";
+let st=row.querySelector(".pt-cheatstripe");
+if(!txt){if(st)st.remove();if(row.__ptShadowSet){row.style.boxShadow=row.__ptShadow||"",row.__ptShadowSet=0}row.removeAttribute("title");return}
+if(!st){
+st=document.createElement("span");st.className="pt-cheatstripe";st.setAttribute("aria-hidden","true");
+st.style.cssText="position:absolute;left:0;top:0;bottom:0;width:18px;display:flex;align-items:center;justify-content:center;font-size:30px;line-height:1;color:#fff;background:linear-gradient(180deg,rgba(255,140,70,.96),rgba(206,56,24,.96));pointer-events:none;z-index:4;border-radius:3px 0 0 3px";
+st.textContent="\u26a0";
+row.appendChild(st)}
+if(!row.__ptShadowSet){row.__ptShadow=row.style.boxShadow||"",row.style.boxShadow="inset 0 0 0 3px rgba(255,122,60,.7)",row.__ptShadowSet=1}
+st.title=txt;row.title=txt
+}catch(e){}}
 function bindRowActs(root){
 if(!root||root.__ptActsBound)return;
 root.__ptActsBound=!0;
@@ -954,8 +970,8 @@ for(let i=0;i<rows.length;i++){
   // nickname the row actually shows before giving up on it.
   let e=ledCache.entries[i];
   if(!e||-1===txt.indexOf(e.nickname))e=ledCache.entries.filter((x=>x.nickname&&-1!==txt.indexOf(x.nickname)))[0]||null;
-  if(!e)continue;
-  row.__ptEntry=e}
+  if(!e){markCheatRow(row,null);continue}
+  row.__ptEntry=e;markCheatRow(row,e)}
 }catch(e){}}
 setInterval(annotateLeaderboard,1200);
 
