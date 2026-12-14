@@ -760,7 +760,7 @@ if(!BOARD_SWITCH||!root)return;
 let bar=root.querySelector(".pt-boardbar");
 if(!bar){
 bar=document.createElement("div");bar.className="pt-boardbar";
-bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:8px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color)";
+bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:8px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color);pointer-events:auto";
 const span=document.createElement("span"),btn=document.createElement("button");
 btn.type="button";btn.className="pt-boardbtn";
 btn.style.cssText="padding:3px 10px;border:1px solid rgba(255,255,255,.32);border-radius:4px;background:rgba(255,255,255,.14);color:inherit;font:inherit;font-size:14px;line-height:1.5;cursor:pointer;white-space:nowrap";
@@ -824,30 +824,50 @@ setTimeout((()=>{try{const m=root.querySelector(".pt-pagemsg");if(m&&m.textConte
 finally{ledJumping=0,go.disabled=!1,go.style.opacity=""}}
 // A row is a full 565x100 box: picture, rank, time, name and the date the run was made leave no
 // free space in it, and anything laid over the row covers one of them. The actions for a row
-// therefore sit in one bar at the bottom of the screen. The bar opens while the mouse is over a
-// row (or the row has keyboard focus), so nothing lies on top of the row itself.
-let ledActsHide=0;
-function rowActs(root){
+// therefore sit in a bar of their own inside the leaderboard panel, between the list and the
+// pager. The list gets shorter while the bar is open, so the bar never lies on a row. A tap on a
+// row opens the bar too, because a touch screen has no hover.
+let ledActsHide=0,ledActsRoot=null;
+function actsBox(root){try{return(root&&root.querySelector(".container"))||null}catch(e){return null}}
+function actsBar(root){
 try{
-let bar=document.getElementById("pt-rowacts");
-if(!bar){
-bar=document.createElement("div");bar.id="pt-rowacts";
-bar.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:2147483646;display:none;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;padding:5px 9px;border-radius:6px;background:rgba(17,32,82,.95);color:#fff;font:13px/1.4 inherit;box-shadow:0 6px 18px rgba(0,0,0,.45);width:max-content;max-width:min(94vw,640px)";
+let bar=root&&root.querySelector(".pt-rowacts");
+if(bar)return bar;
+const box=actsBox(root);
+if(!box||!box.parentNode)return null;
+bar=document.createElement("div");bar.id="pt-rowacts";bar.className="pt-rowacts";
+bar.style.cssText="display:none;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin:2px 10px 4px;padding:4px 8px;border-radius:6px;background:rgba(17,32,82,.95);color:#fff;font:13px/1.4 inherit;max-width:100%;box-sizing:border-box;pointer-events:auto;position:relative;z-index:10";
 bar.addEventListener("click",(e=>e.stopPropagation()));
-document.body.appendChild(bar)}
+bar.addEventListener("pointerdown",(e=>e.stopPropagation()));
+box.parentNode.insertBefore(bar,box.nextSibling);
 return bar
 }catch(e){return null}}
+// Give the bar its own room: the list gets shorter by the height of the bar, so no row is covered.
+function actsSpace(root,open){
+const bar=root&&root.querySelector(".pt-rowacts"),box=actsBox(root);
+if(!bar||!box)return;
+try{
+if(!open){if(box.__ptBaseH)box.style.height="";return}
+const base=box.__ptBaseH||(box.__ptBaseH=parseFloat(getComputedStyle(box).height)||0);
+if(!base)return;
+const scale=(root.getBoundingClientRect().height||0)/(parseFloat(getComputedStyle(root).height)||1)||1;
+const bh=(bar.getBoundingClientRect().height||0)/scale;
+if(bh)box.style.height=Math.max(60,Math.round(base-(bh+6)))+"px"
+}catch(e){}}
 function hideRowActs(){
 clearTimeout(ledActsHide);
-const bar=document.getElementById("pt-rowacts");if(bar)bar.style.display="none"}
+const bar=document.getElementById("pt-rowacts");if(bar)bar.style.display="none";
+const box=ledActsRoot?actsBox(ledActsRoot):null;
+if(box&&box.__ptBaseH)box.style.height=""}
 function hideRowActsSoon(){
 clearTimeout(ledActsHide);
 ledActsHide=setTimeout(hideRowActs,350)}
 function showRowActs(root,row){
-const bar=rowActs(root),en=row&&row.__ptEntry;
+const bar=actsBar(root),en=row&&row.__ptEntry;
 if(!bar)return;
 clearTimeout(ledActsHide);
 if(!en)return hideRowActs();
+ledActsRoot=root;
 bar.textContent="";
 const who=document.createElement("span");
 const nm=row.querySelector(".name-container .name");
@@ -863,26 +883,33 @@ const label=cheatBadgeText(en);
 if(label)mk("\u26a0 "+label,tr("Replay this run with the settings it was driven with"),";border:1px solid rgba(255,145,80,.65);background:rgba(255,122,60,.3);color:#ffc39a",(()=>replayFromEntry(en)));
 mk("\u23f5 "+tr("Autopilot"),tr("Drive this run with autopilot"),";border:1px solid rgba(120,200,255,.6);background:rgba(90,170,255,.28);color:#cfe6ff",(()=>armAutopilot(en)));
 mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1px solid rgba(180,255,170,.55);background:rgba(120,255,140,.22);color:#d6ffd9",(b=>copyVehicle(root,en,b)));
-bar.style.display="flex"}
+mk("\u00d7",tr("Close"),";padding:3px 7px;opacity:.75",(()=>hideRowActs()));
+bar.style.display="flex";
+actsSpace(root,!0)}
 function bindRowActs(root){
 if(!root||root.__ptActsBound)return;
 root.__ptActsBound=!0;
 const pick=ev=>{
-const t=ev.target,row=t&&t.closest?t.closest("button.main"):null;
+const t=ev.target;
+if(t&&t.closest&&t.closest(".pt-rowacts"))return;
+const row=t&&t.closest?t.closest("button.main"):null;
 if(!row)return;
 const c=root.querySelector(".container");
 if(!c||!c.contains(row))return;
 showRowActs(root,row)};
 root.addEventListener("mouseover",pick);
 root.addEventListener("focusin",pick);
-root.addEventListener("mouseleave",hideRowActsSoon)}
+// A touch screen sends no hover, so a tap on the row picks it too and the bar stays open.
+root.addEventListener("click",pick);
+root.addEventListener("pointerup",pick);
+root.addEventListener("mouseleave",(()=>{if(!TOUCH)hideRowActsSoon()}))}
 function syncPageBar(root){
 try{
 if(!root||!root.querySelector(".pages"))return;
 let bar=root.querySelector(".pt-pagebar");
 if(!bar){
 bar=document.createElement("div");bar.className="pt-pagebar";
-bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:6px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color)";
+bar.style.cssText="display:flex;align-items:center;justify-content:center;gap:6px;margin:0 10px 8px;font-size:15px;line-height:1.5;color:var(--text-color);pointer-events:auto";
 const lbl=document.createElement("span");lbl.textContent=tr("Page");
 const inp=document.createElement("input");inp.type="number";inp.min="1";inp.step="1";inp.title=tr("Type a page number and press Jump");
 inp.style.cssText="width:76px;padding:2px 4px;border:1px solid rgba(255,255,255,.32);border-radius:4px;background:rgba(255,255,255,.14);color:inherit;font:inherit;font-size:14px;line-height:1.5;text-align:center";
@@ -900,7 +927,7 @@ root.insertBefore(bar,root.querySelector(".container")||null)}
 const inp=bar.querySelector("input");
 if(document.activeElement!==inp)inp.placeholder=String(ledPageNow(root));
 }catch(e){}}
-Object.assign(DE,{"Copy vehicle":"Fahrzeug kopieren","Copy this driver's car onto your profile":"Das Auto dieses Fahrers auf dein Profil kopieren","That run has no car style stored.":"Zu dieser Fahrt ist kein Auto gespeichert.","Copied the car of ":"Auto \u00fcbernommen von "," \u2014 reload (F5) to see it":" \u2014 lade neu (F5), um es zu sehen.","Copied":"Kopiert","Page":"Seite","Jump":"Springen","Type a page number and press Jump":"Seitennummer eingeben und Springen dr\u00fccken","to page ":"bis Seite ","loading page ":"Lade Seite ","stopped at page ":"Gestoppt auf Seite ","The board ends at page ":"Die Rangliste endet auf Seite ","Jump failed: ":"Springen fehlgeschlagen: "});
+Object.assign(DE,{"Copy vehicle":"Fahrzeug kopieren","Copy this driver's car onto your profile":"Das Auto dieses Fahrers auf dein Profil kopieren","That run has no car style stored.":"Zu dieser Fahrt ist kein Auto gespeichert.","Copied the car of ":"Auto \u00fcbernommen von "," \u2014 reload (F5) to see it":" \u2014 lade neu (F5), um es zu sehen.","Copied":"Kopiert","Page":"Seite","Jump":"Springen","Type a page number and press Jump":"Seitennummer eingeben und Springen dr\u00fccken","to page ":"bis Seite ","loading page ":"Lade Seite ","stopped at page ":"Gestoppt auf Seite ","The board ends at page ":"Die Rangliste endet auf Seite ","Jump failed: ":"Springen fehlgeschlagen: ","Close":"Schlie\u00dfen"});
 function annotateLeaderboard(){
 try{
 // Which board the badges come from is the one the header switch names, so the rows the game
