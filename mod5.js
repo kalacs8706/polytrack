@@ -876,11 +876,16 @@ who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-s
 bar.appendChild(who);
 const mk=(text,title,css,fn)=>{
 const b=document.createElement("button");b.type="button";b.textContent=text;b.title=title;
-b.style.cssText="padding:3px 9px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer"+css;
+b.style.cssText="padding:3px 9px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer"+(TOUCH?";padding:7px 12px;font-size:14px":"")+css;
 b.addEventListener("click",(ev=>{ev.preventDefault();ev.stopPropagation();fn(b)}));
 bar.appendChild(b);return b};
 const label=cheatBadgeText(en);
 if(label)mk("\u26a0 "+label,tr("Replay this run with the settings it was driven with"),";border:1px solid rgba(255,145,80,.65);background:rgba(255,122,60,.3);color:#ffc39a",(()=>replayFromEntry(en)));
+// Tapping the row itself is the game's own way to pick an opponent, but the row is a small
+// target on a phone, so the bar carries the same toggle as a full-size button and shows
+// whether this driver is already in the race.
+const sel=row.classList.contains("selected");
+mk(sel?"\u2713 "+tr("Opponent"):"+ "+tr("Opponent"),tr(sel?"Remove this driver from the race":"Race against this driver as an opponent"),sel?";border:1px solid rgba(160,255,160,.7);background:rgba(90,220,120,.3);color:#dbffdb":";border:1px solid rgba(255,255,255,.38);background:rgba(255,255,255,.14);color:#fff",(b=>{row.click();const now=row.classList.contains("selected");b.textContent=(now?"\u2713 ":"+ ")+tr("Opponent");b.title=tr(now?"Remove this driver from the race":"Race against this driver as an opponent")}));
 mk("\u23f5 "+tr("Autopilot"),tr("Drive this run with autopilot"),";border:1px solid rgba(120,200,255,.6);background:rgba(90,170,255,.28);color:#cfe6ff",(()=>armAutopilot(en)));
 mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1px solid rgba(180,255,170,.55);background:rgba(120,255,140,.22);color:#d6ffd9",(b=>copyVehicle(root,en,b)));
 mk("\u00d7",tr("Close"),";padding:3px 7px;opacity:.75",(()=>hideRowActs()));
@@ -915,9 +920,10 @@ if(!c||!c.contains(row))return;
 showRowActs(root,row)};
 root.addEventListener("mouseover",pick);
 root.addEventListener("focusin",pick);
-// A touch screen sends no hover, so a tap on the row picks it too and the bar stays open.
+// A touch screen sends no hover, so the tap's click picks the row too and the bar stays open.
+// Only click is used: it bubbles after the row's own handler, so the game still toggles the
+// opponent first and the bar's height change cannot move the row out from under the tap.
 root.addEventListener("click",pick);
-root.addEventListener("pointerup",pick);
 root.addEventListener("mouseleave",(()=>{if(!TOUCH)hideRowActsSoon()}))}
 function syncPageBar(root){
 try{
@@ -943,7 +949,7 @@ root.insertBefore(bar,root.querySelector(".container")||null)}
 const inp=bar.querySelector("input");
 if(document.activeElement!==inp)inp.placeholder=String(ledPageNow(root));
 }catch(e){}}
-Object.assign(DE,{"Copy vehicle":"Fahrzeug kopieren","Copy this driver's car onto your profile":"Das Auto dieses Fahrers auf dein Profil kopieren","That run has no car style stored.":"Zu dieser Fahrt ist kein Auto gespeichert.","Copied the car of ":"Auto \u00fcbernommen von "," \u2014 reload (F5) to see it":" \u2014 lade neu (F5), um es zu sehen.","Copied":"Kopiert","Page":"Seite","Jump":"Springen","Type a page number and press Jump":"Seitennummer eingeben und Springen dr\u00fccken","to page ":"bis Seite ","loading page ":"Lade Seite ","stopped at page ":"Gestoppt auf Seite ","The board ends at page ":"Die Rangliste endet auf Seite ","Jump failed: ":"Springen fehlgeschlagen: ","Close":"Schlie\u00dfen"});
+Object.assign(DE,{"Copy vehicle":"Fahrzeug kopieren","Copy this driver's car onto your profile":"Das Auto dieses Fahrers auf dein Profil kopieren","That run has no car style stored.":"Zu dieser Fahrt ist kein Auto gespeichert.","Copied the car of ":"Auto \u00fcbernommen von "," \u2014 reload (F5) to see it":" \u2014 lade neu (F5), um es zu sehen.","Copied":"Kopiert","Page":"Seite","Jump":"Springen","Type a page number and press Jump":"Seitennummer eingeben und Springen dr\u00fccken","to page ":"bis Seite ","loading page ":"Lade Seite ","stopped at page ":"Gestoppt auf Seite ","The board ends at page ":"Die Rangliste endet auf Seite ","Jump failed: ":"Springen fehlgeschlagen: ","Close":"Schlie\u00dfen","Opponent":"Gegner","Remove this driver from the race":"Diesen Fahrer aus dem Rennen entfernen","Race against this driver as an opponent":"Gegen diesen Fahrer als Gegner fahren"});
 function annotateLeaderboard(){
 try{
 // Which board the badges come from is the one the header switch names, so the rows the game
