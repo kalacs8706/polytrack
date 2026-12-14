@@ -822,6 +822,60 @@ ledNote(root,done);
 setTimeout((()=>{try{const m=root.querySelector(".pt-pagemsg");if(m&&m.textContent===done)m.textContent=""}catch(e){}}),4000);
 }catch(e){ledNote(root,tr("Jump failed: ")+((e&&e.message)||e))}
 finally{ledJumping=0,go.disabled=!1,go.style.opacity=""}}
+// A row is a full 565x100 box: picture, rank, time, name and the date the run was made leave no
+// free space in it, and anything laid over the row covers one of them. The actions for a row
+// therefore sit in one bar at the bottom of the screen. The bar opens while the mouse is over a
+// row (or the row has keyboard focus), so nothing lies on top of the row itself.
+let ledActsHide=0;
+function rowActs(root){
+try{
+let bar=document.getElementById("pt-rowacts");
+if(!bar){
+bar=document.createElement("div");bar.id="pt-rowacts";
+bar.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:2147483646;display:none;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;padding:5px 9px;border-radius:6px;background:rgba(17,32,82,.95);color:#fff;font:13px/1.4 inherit;box-shadow:0 6px 18px rgba(0,0,0,.45);width:max-content;max-width:min(94vw,640px)";
+bar.addEventListener("click",(e=>e.stopPropagation()));
+document.body.appendChild(bar)}
+return bar
+}catch(e){return null}}
+function hideRowActs(){
+clearTimeout(ledActsHide);
+const bar=document.getElementById("pt-rowacts");if(bar)bar.style.display="none"}
+function hideRowActsSoon(){
+clearTimeout(ledActsHide);
+ledActsHide=setTimeout(hideRowActs,350)}
+function showRowActs(root,row){
+const bar=rowActs(root),en=row&&row.__ptEntry;
+if(!bar)return;
+clearTimeout(ledActsHide);
+if(!en)return hideRowActs();
+bar.textContent="";
+const who=document.createElement("span");
+const nm=row.querySelector(".name-container .name");
+who.textContent=(nm&&nm.textContent)||en.nickname||"?";
+who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;opacity:.85";
+bar.appendChild(who);
+const mk=(text,title,css,fn)=>{
+const b=document.createElement("button");b.type="button";b.textContent=text;b.title=title;
+b.style.cssText="padding:3px 9px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer"+css;
+b.addEventListener("click",(ev=>{ev.preventDefault();ev.stopPropagation();fn(b)}));
+bar.appendChild(b);return b};
+const label=cheatBadgeText(en);
+if(label)mk("\u26a0 "+label,tr("Replay this run with the settings it was driven with"),";border:1px solid rgba(255,145,80,.65);background:rgba(255,122,60,.3);color:#ffc39a",(()=>replayFromEntry(en)));
+mk("\u23f5 "+tr("Autopilot"),tr("Drive this run with autopilot"),";border:1px solid rgba(120,200,255,.6);background:rgba(90,170,255,.28);color:#cfe6ff",(()=>armAutopilot(en)));
+mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1px solid rgba(180,255,170,.55);background:rgba(120,255,140,.22);color:#d6ffd9",(b=>copyVehicle(root,en,b)));
+bar.style.display="flex"}
+function bindRowActs(root){
+if(!root||root.__ptActsBound)return;
+root.__ptActsBound=!0;
+const pick=ev=>{
+const t=ev.target,row=t&&t.closest?t.closest("button.main"):null;
+if(!row)return;
+const c=root.querySelector(".container");
+if(!c||!c.contains(row))return;
+showRowActs(root,row)};
+root.addEventListener("mouseover",pick);
+root.addEventListener("focusin",pick);
+root.addEventListener("mouseleave",hideRowActsSoon)}
 function syncPageBar(root){
 try{
 if(!root||!root.querySelector(".pages"))return;
@@ -852,9 +906,11 @@ try{
 // Which board the badges come from is the one the header switch names, so the rows the game
 // shows and the rows being matched up are the same board.
 const base=copyBase();
-const root=document.querySelector(".leaderboard-ui");if(!root)return;
+const root=document.querySelector(".leaderboard-ui");
+if(!root){hideRowActs();return}
 syncLeaderboardBoard(root);
 syncPageBar(root);
+bindRowActs(root);
 if(!base||!curTrack.id)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
@@ -872,35 +928,7 @@ for(let i=0;i<rows.length;i++){
   let e=ledCache.entries[i];
   if(!e||-1===txt.indexOf(e.nickname))e=ledCache.entries.filter((x=>x.nickname&&-1!==txt.indexOf(x.nickname)))[0]||null;
   if(!e)continue;
-  const label=cheatBadgeText(e),old=row.querySelector(".pt-cheatbadge");
-  if(!label){if(old)old.remove()}
-  else if(old){if(old.textContent!=="\u26a0 "+label)old.textContent="\u26a0 "+label;old.__ptEntry=e}
-  else{
-    const b=document.createElement("button");
-    b.type="button";b.className="pt-cheatbadge";b.textContent="\u26a0 "+label;
-    b.title=tr("Replay this run with the settings it was driven with");
-    b.style.cssText="display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid rgba(255,145,80,.65);border-radius:3px;background:rgba(255,122,60,.3);color:#ffc39a;font:inherit;font-size:11px;line-height:1.5;white-space:nowrap;vertical-align:middle;cursor:pointer";
-    b.__ptEntry=e;
-    b.addEventListener("click",(function(ev){ev.preventDefault();ev.stopPropagation();replayFromEntry(b.__ptEntry)}));
-    row.appendChild(b)}
-  let arm=row.querySelector(".pt-autodrive");
-  if(!arm){
-    arm=document.createElement("button");arm.type="button";arm.className="pt-autodrive";arm.textContent="\u23f5 "+tr("Autopilot");
-    arm.title=tr("Drive this run with autopilot");
-    arm.style.cssText="display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid rgba(120,200,255,.6);border-radius:3px;background:rgba(90,170,255,.28);color:#cfe6ff;font:inherit;font-size:11px;line-height:1.5;white-space:nowrap;vertical-align:middle;cursor:pointer";
-    arm.addEventListener("click",(function(ev){ev.preventDefault();ev.stopPropagation();armAutopilot(arm.__ptEntry)}));
-    row.appendChild(arm)}
-  arm.__ptEntry=e;
-  let cp=row.querySelector(".pt-copycar");
-  if(!cp){
-    cp=document.createElement("button");cp.type="button";cp.className="pt-copycar";cp.textContent=tr("Copy vehicle");
-    cp.title=tr("Copy this driver's car onto your profile");
-    // A row is a fixed 100px box, so inline content lands under it and is clipped away. The row
-    // is already position:relative, which is what lets the button sit in its bottom right.
-    cp.style.cssText="position:absolute;right:12px;bottom:8px;padding:2px 8px;border:1px solid rgba(180,255,170,.55);border-radius:3px;background:rgba(120,255,140,.22);color:#d6ffd9;font:inherit;font-size:12px;line-height:1.5;white-space:nowrap;cursor:pointer";
-    cp.addEventListener("click",(function(ev){ev.preventDefault();ev.stopPropagation();copyVehicle(root,cp.__ptEntry,cp)}));
-    row.appendChild(cp)}
-  cp.__ptEntry=e}
+  row.__ptEntry=e}
 }catch(e){}}
 setInterval(annotateLeaderboard,1200);
 
