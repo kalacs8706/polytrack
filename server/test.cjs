@@ -34,7 +34,11 @@ const DB = {
       if (/COUNT\(\*\)/i.test(sql)) return { n: 1 };
       return null;
     };
-    stmt.all = async () => (/FROM entries/i.test(sql) ? { results: [ENTRY] } : { results: [] });
+    stmt.all = async () => {
+      if (/FROM polymod_runs/i.test(sql))
+        return { results: [{ track_id: "t", entry_id: "", nickname: "Racer", frames: 18075, created_at: 1760000000000 }] };
+      return /FROM entries/i.test(sql) ? { results: [ENTRY] } : { results: [] };
+    };
     stmt.run = async () => ({ success: true });
     return stmt;
   },
@@ -219,6 +223,60 @@ const base = "https://api.test";
     const b = await body(res);
     assert.equal(res.status, 200);
     assert.ok(Array.isArray(b.entries));
+  });
+
+  check("POST polymod/mark stores a label for an official run", async () => {
+    const res = await call("/v6/polymod/mark", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ trackId: "t", id: 42, nickname: "Racer", frames: 18075 }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await body(res)).ok, true);
+  });
+
+  check("POST polymod/mark rejects a missing track", async () => {
+    const res = await call("/v6/polymod/mark", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ id: 42 }),
+    });
+    assert.equal(res.status, 400);
+  });
+
+  check("GET admin/entries official board tags labeled runs", async () => {
+    const saved = globalThis.fetch;
+    const official = {
+      total: 2,
+      entries: [
+        { id: 42, nickname: "Racer", frames: 18075, time: "2026-01-01T00:00:00.000Z", verifiedState: 1 },
+        { id: 43, nickname: "Stock", frames: 20000, time: "2026-01-01T00:00:00.000Z", verifiedState: 1 },
+      ],
+      userEntry: null,
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify(official), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    try {
+      const res = await call("/v6/admin/entries?token=sess&trackId=t&board=official");
+      const b = await body(res);
+      assert.equal(res.status, 200);
+      assert.equal(b.entries.length, 2);
+      const tagged = b.entries.find((e) => e.id === 42);
+      const stock = b.entries.find((e) => e.id === 43);
+      assert.equal(tagged.polymod, 1);
+      assert.equal(stock.polymod, 0);
+      const only = await body(
+        await call("/v6/admin/entries?token=sess&trackId=t&board=official&polymod=1"),
+      );
+      assert.equal(only.entries.length, 1);
+      assert.equal(only.entries[0].polymod, 1);
+      const all = await body(await call("/v6/admin/entries?token=sess&board=official"));
+      assert.equal(all.needTrack, true);
+    } finally {
+      globalThis.fetch = saved;
+    }
   });
 
   check("POST admin/delete needs a session", async () => {

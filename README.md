@@ -38,6 +38,12 @@ finished run itself goes to the selected board: the mod takes the game's own sco
 sends it there, and if that server refuses it, the same run goes to the board the build uses, so a
 finish is never lost. The Move editor's Submit picks its board on its own.
 
+Every run PolyMod sends carries the PolyMod label. On the self-hosted server it is a field of the
+run. PolyTrack's own board has no such field, so after that board accepts a run the mod reports
+the run to the self-hosted API's label list (`v6/polymod/mark`). The Admin tab reads that list
+back: pick **Official** there and a track to see the labelled official runs, or turn on
+**PolyMod only**. The official board has no admin API, so its rows cannot be deleted from here.
+
 The official API only answers its own game origin, so each build reaches the Public board its own
 way and the switch appears wherever it can: the browser extension runs on the official page
 itself, and the website, desktop and Android apps name a way in through

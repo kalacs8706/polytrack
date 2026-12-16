@@ -653,6 +653,22 @@ Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anw
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
 Object.assign(DE,{"Brain":"KI-Fahrer","Brain store":"KI-Speicher","Drive":"Fahren","runs":"Fahrten","no brain stored for this track":"für diese Strecke ist noch kein KI-Fahrer gespeichert","Fetching the brain\u2026":"KI-Fahrer wird geladen\u2026","Could not reach the brain store: ":"KI-Speicher nicht erreichbar: ","Brain driving":"KI-Fahrer fährt","Brain armed \u2014 start the race on this track and the network drives your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann fährt das Netz dein Auto","The brain was trained at a different car speed \u2014 set Cheats to that speed first.":"Der KI-Fahrer wurde mit anderem Tempo trainiert \u2014 setze die Cheats zuerst auf dieses Tempo.","This brain belongs to another track.":"Dieser KI-Fahrer gehört zu einer anderen Strecke.","Open the track you want to drive first.":"Öffne zuerst die Strecke, die du fahren willst.","no finished run yet":"noch keine Fahrt im Ziel","worker: live":"Worker: aktiv","worker: no network":"Worker: kein Netz","worker: no reply":"Worker: keine Antwort","no keys":"keine Tasten","no keys yet":"noch keine Tasten","finished":"im Ziel","released":"freigegeben","Brain released \u2014 the network pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 das Netz hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt es wieder"});
 
+// PolyTrack's own board has no PolyMod field, so a run that lands there is reported to the
+// self-hosted API's label list (v6/polymod/mark); the admin menu reads it back per track.
+function isOfficialBoardUrl(u){
+try{
+const abs=new URL(String(u||""),location.href);
+return /^vps\.kodub\.com$/i.test(abs.hostname)||0===abs.pathname.indexOf("/pt-official/");
+}catch(e){return!1}}
+function reportOfficialMark(bodyText,responseText,finalUrl){
+try{
+if(!APIBASE||!isOfficialBoardUrl(finalUrl))return;
+const f=new URLSearchParams(String(bodyText||"")),trackId=(f.get("trackId")||"").trim();
+if(!trackId)return;
+let id=null;
+try{const d=JSON.parse(String(responseText||""));if("number"==typeof d)id=d;else if(d&&"object"==typeof d&&"number"==typeof d.uploadId)id=d.uploadId}catch(e){}
+fetch(APIBASE+"/v6/polymod/mark",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({trackId:trackId,id:Number.isSafeInteger(id)?id:null,nickname:(f.get("nickname")||"").trim(),frames:parseInt(f.get("frames")||"0",10)||0})}).catch((function(){}));
+}catch(e){}}
 // Stamp the settings a run was driven with and the PolyMod label into its leaderboard
 // submission, so the server (and the admin menu) can see how it was driven and where it came from.
 (function(){try{const XP=XMLHttpRequest.prototype;if(XP.__ptCheatStamp)return;XP.__ptCheatStamp=1;
@@ -663,6 +679,12 @@ if("POST"===this.__ptMethod&&/\/leaderboard(\?|$)/.test(this.__ptUrl||"")&&"stri
 if(-1===b.indexOf("&speed=")){const s=cheatState();b+="&speed="+encodeURIComponent(String(s.speed))+"&grip="+encodeURIComponent(String(s.grip))}
 // Every finished run that leaves through PolyMod carries this label.
 if(-1===b.indexOf("&polymod="))b+="&polymod=1";
+// A run the official board accepted is reported to the label list of the self-hosted API.
+const x=this,bb=b;
+try{x.addEventListener("load",(function onl(){
+x.removeEventListener("load",onl);
+try{if(4===x.readyState&&200===x.status)reportOfficialMark(bb,x.responseText,x.responseURL||x.__ptUrl)}catch(e){}
+}))}catch(e){}
 }
 }catch(e){}return se.call(this,b)};
 }catch(e){}})();
@@ -2539,12 +2561,16 @@ body.set("carStyle",p.carStyle||moveRun.carStyle||"");
 body.set("trackId",moveRun.trackId);
 body.set("frames",String(Math.max(1,Math.floor(moveRun.frames))));
 body.set("recording",encodeMoves(moveRun.events));
-// speed/grip/polymod are the self-hosted server's own fields; the official API does not take them.
+// speed/grip are the self-hosted server's own fields; the official API ignores them.
 if("official"!==submitSrc){body.set("speed",String(Math.max(1,+(moveRun.cheatSpeed)||1)));
-body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));
-body.set("polymod","1");}
-const res=await fetch(("official"===submitSrc?PUBLIC_HOME:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
+body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));}
+// Every run that leaves through PolyMod carries this label.
+body.set("polymod","1");
+const target=("official"===submitSrc?PUBLIC_HOME:APIBASE)+"/v6/leaderboard";
+const res=await fetch(target,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
 if(!res.ok)throw new Error("http "+res.status);
+let respText="";try{respText=await res.text()}catch(e){}
+if("official"===submitSrc)reportOfficialMark(body.toString(),respText,target);
 say(tr("Submitted ")+fmtTime(moveRun.frames)+" \u2014 "+tr("Reopen the leaderboard to see it."),!0)}catch(err){say(tr("Submit failed: ")+((err&&err.message)||err),!0)}finally{sub.disabled=!1}}));
 copyBtn.addEventListener("click",(async e=>{e.preventDefault();
 if(!moveRun)return say(tr("No run loaded \u2014 press Copy in the Copy run tab."),!0);
@@ -2589,10 +2615,18 @@ pane.appendChild(unlockIn);
 const applyBtn=el("button","pt-wide",adminToken?"Refresh":"Apply");applyBtn.type="button";pane.appendChild(applyBtn);
 const allBtn=el("button","pt-wide pt-secondary","Delete all on this track");allBtn.type="button";pane.appendChild(allBtn);
 const outBtn=el("button","pt-wide pt-secondary","Sign out");outBtn.type="button";pane.appendChild(outBtn);
-// Per-track view: pick a track (default: the track you are on) and, optionally, only the runs
-// that PolyMod stamped with its label.
+// Per-track view: pick a track (default: the track you are on), the board to read, and,
+// optionally, only the runs that PolyMod stamped with its label.
 let adminTrack=curTrack.id?"__cur__":"";
+// PolyTrack's own board has no PolyMod field, so the label there lives in the self-hosted
+// API's label list (v6/polymod/mark); this view joins the two.
+let adminBoard="official"===copySrc?"official":"mine";
 let adminPoly=!1;
+const boardRow=el("div","pt-row");boardRow.appendChild(el("span","pt-label",tr("Board:")));
+const boardBtns=[["Own server","mine"],["Official","official"]].map((([label,value])=>{const b=el("button","pt-mini",tr(label));b.type="button";b.style.marginLeft="6px";b.addEventListener("click",(ev=>{ev.preventDefault();if(adminBoard===value)return;adminBoard=value;syncBoard();if(adminToken)refreshSafe()}));return [b,value]}));
+for(const [b] of boardBtns)boardRow.appendChild(b);
+pane.appendChild(boardRow);
+const syncBoard=()=>{for(const [b,v] of boardBtns){const on=adminBoard===v;b.style.opacity=on?"1":".55";b.style.background=on?"rgba(255,255,255,.28)":""}allBtn.style.display="official"===adminBoard?"none":""};
 const filterRow=el("div","pt-row");
 const trackSel=document.createElement("select");trackSel.className="pt-num";trackSel.title=tr("Track");
 const addOpt=(v,t)=>{const o=document.createElement("option");o.value=v;o.textContent=t;trackSel.appendChild(o)};
@@ -2614,23 +2648,28 @@ adminReset=()=>{pw.value="",pw.placeholder=tr("Admin password"),pw.disabled=!1,a
 async function refresh(){
   if(!adminToken)return;
   const tid="__cur__"===adminTrack?(curTrack.id||""):adminTrack;
-  const q=(tid?"&trackId="+encodeURIComponent(tid):"")+(adminPoly?"&polymod=1":"");
+  const official="official"===adminBoard;
+  if(official&&!tid&&!adminPoly){countEl.textContent="";listEl.textContent="";listEl.appendChild(el("div","pt-empty",tr("Choose a track first.")));return}
+  const q=(tid?"&trackId="+encodeURIComponent(tid):"")+(adminPoly?"&polymod=1":"")+(official?"&board=official":"");
   const d=await apiJson("admin/entries?token="+encodeURIComponent(adminToken)+q+"&limit=200");
-  countEl.textContent=String(d.total|0)+" "+tr("records")+(tid?" \u00b7 "+trackLabel(tid):"");
+  countEl.textContent=String(d.total|0)+" "+tr("records")+(tid?" \u00b7 "+trackLabel(tid):"")+" \u00b7 "+tr(official?"Official":"Own server");
   listEl.textContent="";
   if(!(d.entries||[]).length)listEl.appendChild(el("div","pt-empty",adminPoly?"No PolyMod runs yet.":"No records yet."));
   for(const en of d.entries||[]){
     const row=el("div","pt-replay"),top=el("div","pt-rtop");
     top.appendChild(el("span","pt-rname","#"+en.id+" "+en.nickname));
     top.appendChild(el("span","pt-rtime",fmtTime?fmtTime(en.frames):String(en.frames)));
+    // Only the self-hosted board has a delete API here; the official board has none.
+    if(!official){
     const del=el("button","pt-play","\u2715");del.type="button";del.title=tr("Delete this record");
     del.addEventListener("click",(async ev=>{ev.preventDefault();
       try{await apiJson("admin/delete",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({token:adminToken,ids:[en.id]})});await refresh();say(tr("Deleted."),!0)}
       catch(err){adminFail(err,say)||say(tr("Delete failed: ")+((err&&err.message)||err),!0)}}));
-    top.appendChild(del);row.appendChild(top);
+    top.appendChild(del)}
+    row.appendChild(top);
     const badge=cheatBadgeText(en),meta=el("div","pt-rmeta","");
     if(en.polymod){const tag=document.createElement("span");tag.className="pt-polytag";tag.textContent="PolyMod";tag.style.cssText="display:inline-block;margin-right:6px;padding:0 5px;border-radius:3px;background:rgba(90,170,255,.28);border:1px solid rgba(120,200,255,.6);color:#cfe6ff;font-size:11px;line-height:1.6";meta.appendChild(tag)}
-    meta.appendChild(document.createTextNode(trackLabel(en.trackId)+" \u00b7 "+(badge||tr("clean"))));
+    meta.appendChild(document.createTextNode(trackLabel(en.trackId)+" \u00b7 "+(official?tr("Official"):(badge||tr("clean")))));
     row.appendChild(meta);
     listEl.appendChild(row)}
   tabHooks.Admin=refreshSafe;
@@ -2657,6 +2696,7 @@ allBtn.addEventListener("click",(async e=>{e.preventDefault();
   if(!window.confirm(tr("Delete every record on this track?")+" "+trackLabel(tid)))return;
   try{await apiJson("admin/delete",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({token:adminToken,trackId:tid})});await refresh();say(tr("Deleted."),!0)}
   catch(err){adminFail(err,say)||say(tr("Delete failed: ")+((err&&err.message)||err),!0)}}));
+syncBoard();
 if(adminToken)refreshSafe();
 }
 

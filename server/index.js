@@ -75,6 +75,15 @@ const SCHEMA = [
      token TEXT PRIMARY KEY,
      expires INTEGER NOT NULL
    )`,
+  `CREATE TABLE IF NOT EXISTS polymod_runs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     track_id TEXT NOT NULL,
+     entry_id TEXT NOT NULL DEFAULT '',
+     nickname TEXT NOT NULL DEFAULT '',
+     frames INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS polymod_runs_track ON polymod_runs (track_id, id)`,
 ];
 
 let schemaReady = false;
@@ -337,6 +346,146 @@ async function adminLogout(req, env) {
   return json({ ok: true });
 }
 
+// PolyMod stamps every run it sends to PolyTrack's own board with a local label here, because
+// that board has no field for it. The admin menu reads these rows back per track.
+async function markOfficialRun(req, env) {
+  const data = await body(req);
+  if (!data || typeof data.trackId !== "string" || !data.trackId.trim()) {
+    return text("bad request", 400);
+  }
+  const trackId = data.trackId.trim().slice(0, 200);
+  const idNum = Number(data.id);
+  const entryId = Number.isSafeInteger(idNum) && idNum > 0 ? String(idNum) : "";
+  const nickname = (typeof data.nickname === "string" ? data.nickname : "").trim().slice(0, 50);
+  const frames = clamp(int(data.frames), 0, 1000000000);
+  // One layer per run: a repeated report updates the same row instead of adding another.
+  if (entryId) {
+    await env.DB.prepare("DELETE FROM polymod_runs WHERE track_id = ? AND entry_id = ?")
+      .bind(trackId, entryId)
+      .run();
+  } else {
+    await env.DB.prepare(
+      "DELETE FROM polymod_runs WHERE track_id = ? AND entry_id = '' AND nickname = ? AND frames = ?",
+    )
+      .bind(trackId, nickname, frames)
+      .run();
+  }
+  await env.DB.prepare(
+    "INSERT INTO polymod_runs (track_id, entry_id, nickname, frames, created_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(trackId, entryId, nickname, frames, Date.now())
+    .run();
+  return json({ ok: true });
+}
+
+async function officialEntriesFor(trackId) {
+  const query = `version=0.6.3&trackId=${encodeURIComponent(trackId)}&skip=0&amount=100&onlyVerified=false`;
+  const res = await fetch(`${OFFICIAL_API}/v6/leaderboard?${query}`, {
+    headers: {
+      accept: "application/json",
+      origin: OFFICIAL_PAGE,
+      referer: OFFICIAL_PAGE + "/",
+      "user-agent": "PolyMod-web",
+    },
+    signal: AbortSignal.timeout(OFFICIAL_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error("official http " + res.status);
+  const data = await res.json();
+  return {
+    total: int(data && data.total),
+    entries: Array.isArray(data && data.entries) ? data.entries : [],
+  };
+}
+
+function officialOut(en, trackId, polymod) {
+  return {
+    id: en.id,
+    trackId,
+    nickname: en.nickname || "",
+    frames: en.frames || 0,
+    time: en.time || new Date().toISOString(),
+    verifiedState: en.verifiedState ?? 1,
+    cheatSpeed: 1,
+    cheatGrip: 1,
+    polymod: polymod ? 1 : 0,
+    board: "official",
+  };
+}
+
+// Runs that PolyMod sent to PolyTrack's own board, read back from the local label list.
+async function adminOfficialEntries(trackId, onlyPoly, limit, env) {
+  if (onlyPoly) {
+    const filter = trackId ? "WHERE track_id = ?" : "";
+    const rows = await env.DB.prepare(
+      `SELECT track_id, entry_id, nickname, frames, created_at FROM polymod_runs ${filter} ORDER BY id DESC LIMIT ?`,
+    )
+      .bind(...(trackId ? [trackId, limit] : [limit]))
+      .all();
+    const count = await env.DB.prepare(`SELECT COUNT(*) AS n FROM polymod_runs ${filter}`)
+      .bind(...(trackId ? [trackId] : []))
+      .first();
+    // The live board fills in time and state where the run is still listed there.
+    let live = [];
+    if (trackId) {
+      try {
+        live = (await officialEntriesFor(trackId)).entries;
+      } catch {}
+    }
+    const byId = new Map();
+    const byNF = new Map();
+    for (const en of live) {
+      if (!en || en.id == null) continue;
+      byId.set(String(en.id), en);
+      byNF.set((en.nickname || "") + "\u0000" + (en.frames || 0), en);
+    }
+    const entries = (rows.results || []).map((r) => {
+      const match =
+        (r.entry_id && byId.get(String(r.entry_id))) ||
+        byNF.get((r.nickname || "") + "\u0000" + (r.frames || 0)) ||
+        null;
+      if (match) return officialOut(match, r.track_id, 1);
+      return {
+        id: r.entry_id ? int(r.entry_id, 0) : 0,
+        trackId: r.track_id,
+        nickname: r.nickname || "",
+        frames: r.frames || 0,
+        time: new Date(r.created_at).toISOString(),
+        verifiedState: 1,
+        cheatSpeed: 1,
+        cheatGrip: 1,
+        polymod: 1,
+        board: "official",
+      };
+    });
+    return json({ total: count ? count.n : entries.length, entries, board: "official" });
+  }
+  // The live board is per track, so listing every run there needs a chosen track.
+  if (!trackId) return json({ total: 0, entries: [], board: "official", needTrack: true });
+  let board;
+  try {
+    board = await officialEntriesFor(trackId);
+  } catch {
+    return json({ error: "official api unreachable" }, 502);
+  }
+  const labels = await env.DB.prepare(
+    "SELECT entry_id, nickname, frames FROM polymod_runs WHERE track_id = ?",
+  )
+    .bind(trackId)
+    .all();
+  const byId = new Map();
+  const byNF = new Map();
+  for (const r of labels.results || []) {
+    if (r.entry_id) byId.set(String(r.entry_id), r);
+    else byNF.set((r.nickname || "") + "\u0000" + (r.frames || 0), r);
+  }
+  const entries = board.entries.slice(0, limit).map((en) => {
+    const labeled =
+      byId.has(String(en.id)) || byNF.has((en.nickname || "") + "\u0000" + (en.frames || 0));
+    return officialOut(en, trackId, labeled);
+  });
+  return json({ total: board.total || entries.length, entries, board: "official" });
+}
+
 async function adminEntries(url, env) {
   if (!(await adminSession(env, url.searchParams.get("token") || ""))) {
     return json({ error: "session expired" }, 401);
@@ -345,6 +494,9 @@ async function adminEntries(url, env) {
   const polyParam = url.searchParams.get("polymod") || "";
   const onlyPoly = polyParam === "1" || polyParam === "true";
   const limit = clamp(int(url.searchParams.get("limit"), 100), 1, 200);
+  if (url.searchParams.get("board") === "official") {
+    return await adminOfficialEntries(trackId, onlyPoly, limit, env);
+  }
   const conds = [];
   const params = [];
   if (trackId) {
@@ -639,6 +791,7 @@ export default {
       if (path === "admin/logout" && req.method === "POST") return await adminLogout(req, env);
       if (path === "admin/entries" && req.method === "GET") return await adminEntries(url, env);
       if (path === "admin/delete" && req.method === "POST") return await adminDelete(req, env);
+      if (path === "polymod/mark" && req.method === "POST") return await markOfficialRun(req, env);
       if (path === "trackOfTheWeek") {
         return json({ serverTime: new Date().toISOString(), trackId: null, name: null });
       }
