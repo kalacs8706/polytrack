@@ -87,6 +87,7 @@ async function ensureSchema(env) {
   for (const sql of [
     "ALTER TABLE entries ADD COLUMN cheat_speed REAL NOT NULL DEFAULT 1",
     "ALTER TABLE entries ADD COLUMN cheat_grip REAL NOT NULL DEFAULT 1",
+    "ALTER TABLE entries ADD COLUMN polymod INTEGER NOT NULL DEFAULT 0",
   ]) {
     try {
       await env.DB.prepare(sql).run();
@@ -180,7 +181,7 @@ async function getLeaderboard(url, env) {
     .first();
   const rows = await env.DB.prepare(
     `SELECT seq, token, nickname, country_code, car_style, frames, ms, verified_state, created_at,
-            cheat_speed, cheat_grip
+            cheat_speed, cheat_grip, polymod
        FROM entries WHERE ${where} ORDER BY ms ASC, created_at ASC LIMIT ? OFFSET ?`,
   )
     .bind(trackId, amount, skip)
@@ -208,6 +209,7 @@ async function getLeaderboard(url, env) {
       // Extra fields: the game's parser ignores them, PolyMod reads them for its badge.
       cheatSpeed: r.cheat_speed ?? 1,
       cheatGrip: r.cheat_grip ?? 1,
+      polymod: r.polymod ? 1 : 0,
     });
   }
 
@@ -263,10 +265,12 @@ async function submitEntry(req, env) {
   const speed = clamp(Number(f.get("speed")) || 1, 1, 4);
   const gripRaw = Number(f.get("grip"));
   const grip = clamp(Number.isFinite(gripRaw) && gripRaw > 0 ? gripRaw : 1, 0.25, 2);
+  // PolyMod stamps every run it sends with polymod=1 so the admin menu can list those runs.
+  const polymod = /^(?:1|true|yes|on)$/i.test(String(f.get("polymod") || "")) ? 1 : 0;
   if (!token || !trackId || frames <= 0) return text("bad request", 400);
   await env.DB.prepare(
-    `INSERT INTO entries (track_id, token, nickname, country_code, car_style, frames, ms, recording, verified_state, created_at, cheat_speed, cheat_grip)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO entries (track_id, token, nickname, country_code, car_style, frames, ms, recording, verified_state, created_at, cheat_speed, cheat_grip, polymod)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       trackId,
@@ -281,6 +285,7 @@ async function submitEntry(req, env) {
       Date.now(),
       speed,
       grip,
+      polymod,
     )
     .run();
   return json(null);
@@ -337,16 +342,25 @@ async function adminEntries(url, env) {
     return json({ error: "session expired" }, 401);
   }
   const trackId = url.searchParams.get("trackId") || "";
+  const polyParam = url.searchParams.get("polymod") || "";
+  const onlyPoly = polyParam === "1" || polyParam === "true";
   const limit = clamp(int(url.searchParams.get("limit"), 100), 1, 200);
-  const filter = trackId ? "WHERE track_id = ?" : "";
+  const conds = [];
+  const params = [];
+  if (trackId) {
+    conds.push("track_id = ?");
+    params.push(trackId);
+  }
+  if (onlyPoly) conds.push("polymod = 1");
+  const filter = conds.length ? "WHERE " + conds.join(" AND ") : "";
   const rows = await env.DB.prepare(
-    `SELECT seq, track_id, nickname, frames, ms, verified_state, cheat_speed, cheat_grip, created_at
+    `SELECT seq, track_id, nickname, frames, ms, verified_state, cheat_speed, cheat_grip, polymod, created_at
        FROM entries ${filter} ORDER BY seq DESC LIMIT ?`,
   )
-    .bind(...(trackId ? [trackId, limit] : [limit]))
+    .bind(...params, limit)
     .all();
   const count = await env.DB.prepare(`SELECT COUNT(*) AS n FROM entries ${filter}`)
-    .bind(...(trackId ? [trackId] : []))
+    .bind(...params)
     .first();
   return json({
     total: count ? count.n : 0,
@@ -359,6 +373,7 @@ async function adminEntries(url, env) {
       verifiedState: r.verified_state,
       cheatSpeed: r.cheat_speed ?? 1,
       cheatGrip: r.cheat_grip ?? 1,
+      polymod: r.polymod ? 1 : 0,
     })),
   });
 }

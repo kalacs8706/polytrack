@@ -13,6 +13,9 @@ const ENTRY = {
   recording: "rec",
   verified_state: 1,
   created_at: 1760000000000,
+  cheat_speed: 1,
+  cheat_grip: 1,
+  polymod: 1,
 };
 
 const DB = {
@@ -110,6 +113,7 @@ const base = "https://api.test";
     assert.equal(b.userEntry, null);
     assert.equal(typeof e.cheatSpeed, "number");
     assert.equal(typeof e.cheatGrip, "number");
+    assert.equal(e.polymod, 1);
   });
 
   check("GET leaderboardUserEntry -> null when unknown", async () => {
@@ -122,7 +126,7 @@ const base = "https://api.test";
     const res = await call("/v6/leaderboard", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: "version=0.6.3&userToken=tok&nickname=Racer&carStyle=%7B%7D&trackId=t&frames=18075&recording=abc",
+      body: "version=0.6.3&userToken=tok&nickname=Racer&carStyle=%7B%7D&trackId=t&frames=18075&recording=abc&polymod=1",
     });
     assert.equal(res.status, 200);
     const raw = await res.text();
@@ -207,6 +211,14 @@ const base = "https://api.test";
     assert.equal(typeof b.total, "number");
     assert.ok(Array.isArray(b.entries));
     assert.equal(typeof b.entries[0].cheatSpeed, "number");
+    assert.equal(b.entries[0].polymod, 1);
+  });
+
+  check("GET admin/entries filtered to PolyMod runs with a session", async () => {
+    const res = await call("/v6/admin/entries?token=sess&trackId=t&polymod=1&limit=50");
+    const b = await body(res);
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray(b.entries));
   });
 
   check("POST admin/delete needs a session", async () => {

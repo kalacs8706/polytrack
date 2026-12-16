@@ -649,17 +649,21 @@ boardBtn.title=tr("Leaderboard board")+": "+tr(now)+" \u2014 "+tr("Click to swit
 }
 Object.assign(DE,{"Public":"\u00d6ffentlich","Private":"Privat","Leaderboard board":"Rangliste:","Click to switch to ":"Zum Umschalten klicken: ","The game's leaderboard follows this switch \u2014 reopen it to load the new board, and a finished run is sent to the board it names.":"Die Rangliste im Spiel folgt diesem Schalter \u2014 \u00f6ffne sie neu, um die andere zu laden; eine Fahrt im Ziel geht an die Rangliste, die er nennt."});
 Object.assign(DE,{"Board:":"Rangliste:","Official":"Offiziell","Own server":"Eigener Server","The official board only answers the official game page.":"Die offizielle Rangliste antwortet nur auf der offiziellen Spielseite."});
-Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
+Object.assign(DE,{"Admin":"Admin","Admin password":"Admin-Passwort","Apply":"Anwenden","Sign out":"Abmelden","Refresh":"Aktualisieren","Track":"Strecke","PolyMod only":"Nur PolyMod","All runs":"Alle Fahrten","Show only runs submitted from PolyMod":"Nur Fahrten zeigen, die aus PolyMod gesendet wurden","Delete this record":"Diesen Eintrag l\u00f6schen","Delete all on this track":"Alle Eintr\u00e4ge dieser Strecke l\u00f6schen","Delete every record on this track?":"Wirklich alle Eintr\u00e4ge dieser Strecke l\u00f6schen?","records":"Eintr\u00e4ge","clean":"sauber","Cheated":"Geschummelt","speed":"Tempo","grip":"Grip","Signed in.":"Angemeldet.","Enter the admin password.":"Admin-Passwort eingeben.","No records yet.":"Noch keine Eintr\u00e4ge.","No PolyMod runs yet.":"Noch keine PolyMod-Fahrten.","Choose a track first.":"W\u00e4hle zuerst eine Strecke.","Delete failed: ":"L\u00f6schen fehlgeschlagen: ","Admin request failed: ":"Admin-Anfrage fehlgeschlagen: ","Session expired \u2014 sign in again in the Admin tab.":"Sitzung abgelaufen \u2014 melde dich im Admin-Tab neu an.","Wrong password.":"Falsches Passwort.","Applied.":"Angewendet.","Restart game":"Spiel neu starten","The admin tools need the self-hosted server (web build only).":"Die Admin-Werkzeuge brauchen den eigenen Server (nur Web-Build).","Grip applies immediately. Car speed sits inside the physics module, which is built when a race starts, so it applies from the next race \u2014 Restart game applies it right now.":"Grip wirkt sofort. Das Tempo steckt im Physikmodul, das beim Rennstart gebaut wird, es greift also ab dem n\u00e4chsten Rennen \u2014 \u201eSpiel neu starten\u201c wendet es sofort an.","Replay this run with the settings it was driven with":"Diese Fahrt mit den damaligen Einstellungen abspielen"});
 Object.assign(DE,{"Autopilot":"Autopilot","Stop":"Stopp","Drive this run with autopilot":"Diese Fahrt mit Autopilot fahren","Autopilot armed \u2014 start the race on this track and the recorded inputs steer your car":"Autopilot bereit \u2014 starte das Rennen auf dieser Strecke, dann steuern die aufgezeichneten Eingaben dein Auto","Recording could not be loaded":"Aufzeichnung konnte nicht geladen werden","Autopilot off":"Autopilot aus"});
 Object.assign(DE,{"Brain":"KI-Fahrer","Brain store":"KI-Speicher","Drive":"Fahren","runs":"Fahrten","no brain stored for this track":"für diese Strecke ist noch kein KI-Fahrer gespeichert","Fetching the brain\u2026":"KI-Fahrer wird geladen\u2026","Could not reach the brain store: ":"KI-Speicher nicht erreichbar: ","Brain driving":"KI-Fahrer fährt","Brain armed \u2014 start the race on this track and the network drives your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann fährt das Netz dein Auto","The brain was trained at a different car speed \u2014 set Cheats to that speed first.":"Der KI-Fahrer wurde mit anderem Tempo trainiert \u2014 setze die Cheats zuerst auf dieses Tempo.","This brain belongs to another track.":"Dieser KI-Fahrer gehört zu einer anderen Strecke.","Open the track you want to drive first.":"Öffne zuerst die Strecke, die du fahren willst.","no finished run yet":"noch keine Fahrt im Ziel","worker: live":"Worker: aktiv","worker: no network":"Worker: kein Netz","worker: no reply":"Worker: keine Antwort","no keys":"keine Tasten","no keys yet":"noch keine Tasten","finished":"im Ziel","released":"freigegeben","Brain released \u2014 the network pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 das Netz hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt es wieder"});
 
-// Stamp the settings a run was driven with into its leaderboard submission, so the
-// server (and everyone reading the board) can see it was driven with speed/grip changes.
+// Stamp the settings a run was driven with and the PolyMod label into its leaderboard
+// submission, so the server (and the admin menu) can see how it was driven and where it came from.
 (function(){try{const XP=XMLHttpRequest.prototype;if(XP.__ptCheatStamp)return;XP.__ptCheatStamp=1;
 const op=XP.open,se=XP.send;
 XP.open=function(m,u){try{this.__ptUrl=String(u||"");this.__ptMethod=String(m||"GET").toUpperCase()}catch(e){}return op.apply(this,arguments)};
 XP.send=function(b){try{
-if("POST"===this.__ptMethod&&/\/leaderboard(\?|$)/.test(this.__ptUrl||"")&&"string"==typeof b&&-1===b.indexOf("&speed=")){const s=cheatState();b+="&speed="+encodeURIComponent(String(s.speed))+"&grip="+encodeURIComponent(String(s.grip))}
+if("POST"===this.__ptMethod&&/\/leaderboard(\?|$)/.test(this.__ptUrl||"")&&"string"==typeof b){
+if(-1===b.indexOf("&speed=")){const s=cheatState();b+="&speed="+encodeURIComponent(String(s.speed))+"&grip="+encodeURIComponent(String(s.grip))}
+// Every finished run that leaves through PolyMod carries this label.
+if(-1===b.indexOf("&polymod="))b+="&polymod=1";
+}
 }catch(e){}return se.call(this,b)};
 }catch(e){}})();
 
@@ -872,15 +876,20 @@ bar.textContent="";
 // The whole menu is drawn in game units and then scaled to the screen, so a fixed px font gets
 // tiny on a phone. Size the bar from the row's own font, so it stays as readable as the rows.
 const rowFs=Math.max(12,Math.round(parseFloat(getComputedStyle(row).fontSize)||13));
-const barFs=Math.max(12,Math.round(rowFs*0.8));
+// The menu is drawn in game units and scaled to the screen (about 0.33 on a phone, 1 on a
+// desktop), so cap the on-screen font at 15px: the desktop bar stays compact while the phone
+// keeps its larger game-unit size and stays readable.
+let barScale=1;
+try{const rr=root.getBoundingClientRect(),rh=parseFloat(getComputedStyle(root).height)||0;if(rr.height&&rh)barScale=Math.max(.2,Math.min(1,rr.height/rh))}catch(e){}
+const barFs=Math.max(10,Math.min(Math.round(rowFs*0.8),Math.round(15/barScale)));
 const who=document.createElement("span");
 const nm=row.querySelector(".name-container .name");
 who.textContent=(nm&&nm.textContent)||en.nickname||"?";
-who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+Math.round(rowFs*0.85)+"px;opacity:.85";
+who.style.cssText="max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:"+Math.min(Math.round(rowFs*0.85),Math.round(barFs*1.1))+"px;opacity:.85";
 bar.appendChild(who);
 const mk=(text,title,css,fn)=>{
 const b=document.createElement("button");b.type="button";b.textContent=text;b.title=title;
-b.style.cssText="flex:0 0 auto;padding:"+Math.round(barFs*0.42)+"px "+Math.round(barFs*0.55)+"px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:"+barFs+"px;line-height:1.4;white-space:nowrap;cursor:pointer"+css;
+b.style.cssText="flex:0 0 auto;padding:"+Math.round(barFs*0.32)+"px "+Math.round(barFs*0.55)+"px;border-radius:3px;background:none;color:#fff;font:inherit;font-size:"+barFs+"px;line-height:1.4;white-space:nowrap;cursor:pointer"+css;
 b.addEventListener("click",(ev=>{ev.preventDefault();ev.stopPropagation();fn(b)}));
 bar.appendChild(b);return b};
 const label=cheatBadgeText(en);
@@ -892,7 +901,7 @@ const sel=row.classList.contains("selected");
 mk(sel?"\u2713 "+tr("Opponent"):"+ "+tr("Opponent"),tr(sel?"Remove this driver from the race":"Race against this driver as an opponent"),sel?";border:1px solid rgba(160,255,160,.7);background:rgba(90,220,120,.3);color:#dbffdb":";border:1px solid rgba(255,255,255,.38);background:rgba(255,255,255,.14);color:#fff",(b=>{row.click();const now=row.classList.contains("selected");b.textContent=(now?"\u2713 ":"+ ")+tr("Opponent");b.title=tr(now?"Remove this driver from the race":"Race against this driver as an opponent")}));
 mk("\u23f5 "+tr("Autopilot"),tr("Drive this run with autopilot"),";border:1px solid rgba(120,200,255,.6);background:rgba(90,170,255,.28);color:#cfe6ff",(()=>armAutopilot(en)));
 mk(tr("Copy vehicle"),tr("Copy this driver's car onto your profile"),";border:1px solid rgba(180,255,170,.55);background:rgba(120,255,140,.22);color:#d6ffd9",(b=>copyVehicle(root,en,b)));
-mk("\u00d7",tr("Close"),";padding:"+Math.round(barFs*0.42)+"px "+Math.round(barFs*0.5)+"px;opacity:.75",(()=>hideRowActs()));
+mk("\u00d7",tr("Close"),";padding:"+Math.round(barFs*0.32)+"px "+Math.round(barFs*0.5)+"px;opacity:.75",(()=>hideRowActs()));
 bar.style.display="flex";
 actsSpace(root,!0)}
 // A stripe on every cheated row, always visible: the left gutter of a row is empty (the picture
@@ -2530,9 +2539,10 @@ body.set("carStyle",p.carStyle||moveRun.carStyle||"");
 body.set("trackId",moveRun.trackId);
 body.set("frames",String(Math.max(1,Math.floor(moveRun.frames))));
 body.set("recording",encodeMoves(moveRun.events));
-// speed/grip are the self-hosted server's own fields; the official API does not take them.
+// speed/grip/polymod are the self-hosted server's own fields; the official API does not take them.
 if("official"!==submitSrc){body.set("speed",String(Math.max(1,+(moveRun.cheatSpeed)||1)));
-body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));}
+body.set("grip",String(Math.max(.25,+(moveRun.cheatGrip)||1)));
+body.set("polymod","1");}
 const res=await fetch(("official"===submitSrc?PUBLIC_HOME:APIBASE)+"/v6/leaderboard",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:body.toString()});
 if(!res.ok)throw new Error("http "+res.status);
 say(tr("Submitted ")+fmtTime(moveRun.frames)+" \u2014 "+tr("Reopen the leaderboard to see it."),!0)}catch(err){say(tr("Submit failed: ")+((err&&err.message)||err),!0)}finally{sub.disabled=!1}}));
@@ -2579,17 +2589,36 @@ pane.appendChild(unlockIn);
 const applyBtn=el("button","pt-wide",adminToken?"Refresh":"Apply");applyBtn.type="button";pane.appendChild(applyBtn);
 const allBtn=el("button","pt-wide pt-secondary","Delete all on this track");allBtn.type="button";pane.appendChild(allBtn);
 const outBtn=el("button","pt-wide pt-secondary","Sign out");outBtn.type="button";pane.appendChild(outBtn);
+// Per-track view: pick a track (default: the track you are on) and, optionally, only the runs
+// that PolyMod stamped with its label.
+let adminTrack=curTrack.id?"__cur__":"";
+let adminPoly=!1;
+const filterRow=el("div","pt-row");
+const trackSel=document.createElement("select");trackSel.className="pt-num";trackSel.title=tr("Track");
+const addOpt=(v,t)=>{const o=document.createElement("option");o.value=v;o.textContent=t;trackSel.appendChild(o)};
+if(curTrack.id)addOpt("__cur__",tr("This track")+" \u00b7 "+trackLabel(curTrack.id));
+addOpt("",tr("All tracks"));
+const known=Object.keys(TRACK_NAMES).sort(((a,b)=>TRACK_NAMES[a]<TRACK_NAMES[b]?-1:TRACK_NAMES[a]>TRACK_NAMES[b]?1:0));
+for(const id of known){if(id!==curTrack.id)addOpt(id,TRACK_NAMES[id])}
+if(curTrack.id&&!TRACK_NAMES[curTrack.id])addOpt(curTrack.id,trackLabel(curTrack.id));
+trackSel.value=adminTrack;
+const polyBtn=el("button","pt-mini","PolyMod only");polyBtn.type="button";polyBtn.title=tr("Show only runs submitted from PolyMod");
+const syncPoly=()=>{polyBtn.classList.toggle("active",adminPoly),polyBtn.textContent=tr("PolyMod only")};
+syncPoly();
+filterRow.appendChild(el("span","pt-label",tr("Track"))),filterRow.appendChild(trackSel),filterRow.appendChild(polyBtn);
+pane.appendChild(filterRow);
 pane.appendChild(countEl);pane.appendChild(listEl);pane.appendChild(status);
 const say=(t,on)=>{status.textContent=t;status.classList.toggle("on",!!on)};
 if(adminToken){pw.placeholder=tr("Signed in.");pw.disabled=!0}
 adminReset=()=>{pw.value="",pw.placeholder=tr("Admin password"),pw.disabled=!1,applyBtn.textContent=tr("Apply");countEl.textContent="",listEl.textContent=""};
 async function refresh(){
   if(!adminToken)return;
-  const q=curTrack.id?"&trackId="+encodeURIComponent(curTrack.id):"";
-  const d=await apiJson("admin/entries?token="+encodeURIComponent(adminToken)+q+"&limit=100");
-  countEl.textContent=String(d.total|0)+" "+tr("records")+(curTrack.id?" \u00b7 "+trackLabel(curTrack.id):"");
+  const tid="__cur__"===adminTrack?(curTrack.id||""):adminTrack;
+  const q=(tid?"&trackId="+encodeURIComponent(tid):"")+(adminPoly?"&polymod=1":"");
+  const d=await apiJson("admin/entries?token="+encodeURIComponent(adminToken)+q+"&limit=200");
+  countEl.textContent=String(d.total|0)+" "+tr("records")+(tid?" \u00b7 "+trackLabel(tid):"");
   listEl.textContent="";
-  if(!(d.entries||[]).length)listEl.appendChild(el("div","pt-empty","No records yet."));
+  if(!(d.entries||[]).length)listEl.appendChild(el("div","pt-empty",adminPoly?"No PolyMod runs yet.":"No records yet."));
   for(const en of d.entries||[]){
     const row=el("div","pt-replay"),top=el("div","pt-rtop");
     top.appendChild(el("span","pt-rname","#"+en.id+" "+en.nickname));
@@ -2599,11 +2628,15 @@ async function refresh(){
       try{await apiJson("admin/delete",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({token:adminToken,ids:[en.id]})});await refresh();say(tr("Deleted."),!0)}
       catch(err){adminFail(err,say)||say(tr("Delete failed: ")+((err&&err.message)||err),!0)}}));
     top.appendChild(del);row.appendChild(top);
-    const badge=cheatBadgeText(en);
-    row.appendChild(el("div","pt-rmeta",trackLabel(en.trackId)+" \u00b7 "+(badge||tr("clean"))));
+    const badge=cheatBadgeText(en),meta=el("div","pt-rmeta","");
+    if(en.polymod){const tag=document.createElement("span");tag.className="pt-polytag";tag.textContent="PolyMod";tag.style.cssText="display:inline-block;margin-right:6px;padding:0 5px;border-radius:3px;background:rgba(90,170,255,.28);border:1px solid rgba(120,200,255,.6);color:#cfe6ff;font-size:11px;line-height:1.6";meta.appendChild(tag)}
+    meta.appendChild(document.createTextNode(trackLabel(en.trackId)+" \u00b7 "+(badge||tr("clean"))));
+    row.appendChild(meta);
     listEl.appendChild(row)}
   tabHooks.Admin=refreshSafe;
 }
+trackSel.addEventListener("change",((e=>{adminTrack=trackSel.value;if(adminToken)refreshSafe()})));
+polyBtn.addEventListener("click",((e=>{e.preventDefault();adminPoly=!adminPoly;syncPoly();if(adminToken)refreshSafe()})));
 const refreshSafe=()=>refresh().catch(err=>{adminFail(err,say)||say(tr("Admin request failed: ")+((err&&err.message)||err),!0)});
 applyBtn.addEventListener("click",(async e=>{e.preventDefault();
   try{
@@ -2619,9 +2652,10 @@ outBtn.addEventListener("click",(async e=>{e.preventDefault();
   adminToken="";saveAdmin();pw.value="";pw.disabled=!1;applyBtn.textContent=tr("Apply");countEl.textContent="";listEl.textContent="";say("",!1)}));
 allBtn.addEventListener("click",(async e=>{e.preventDefault();
   if(!adminToken)return say(tr("Enter the admin password."),!0);
-  if(!curTrack.id)return say(tr("No records yet."),!0);
-  if(!window.confirm(tr("Delete every record on this track?")))return;
-  try{await apiJson("admin/delete",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({token:adminToken,trackId:curTrack.id})});await refresh();say(tr("Deleted."),!0)}
+  const tid="__cur__"===adminTrack?(curTrack.id||""):adminTrack;
+  if(!tid)return say(tr("Choose a track first."),!0);
+  if(!window.confirm(tr("Delete every record on this track?")+" "+trackLabel(tid)))return;
+  try{await apiJson("admin/delete",{method:"POST",headers:{"content-type":"text/plain"},body:JSON.stringify({token:adminToken,trackId:tid})});await refresh();say(tr("Deleted."),!0)}
   catch(err){adminFail(err,say)||say(tr("Delete failed: ")+((err&&err.message)||err),!0)}}));
 if(adminToken)refreshSafe();
 }
@@ -3168,6 +3202,10 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
 
 
 
