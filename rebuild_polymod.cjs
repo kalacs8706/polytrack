@@ -84,6 +84,20 @@ return oi.apply(WA,arguments)};
 })();
 `;
 if(!w.includes('__ptWasmSetup')){w=PRE+w;console.log('wasm patcher: prepended');}else console.log('wasm patcher: present');
+// Slow motion: the realtime loop's clock and the control-buffer lookahead both scale with
+// self.__ptSlow, which the mod sets over the message port (1 = normal speed).
+const SLOW_DEF=';(function(){var g=self;if(g.__ptSlowSetup)return;g.__ptSlowSetup=1;g.__ptSlow=1;g.addEventListener("message",function(e){var d=e.data;if(!d||void 0===d.ptSlow)return;var s=+d.ptSlow;if(isFinite(s)&&s>0)g.__ptSlow=Math.min(1,Math.max(.05,s));});})();\n';
+if(!w.includes('__ptSlowSetup')){w=SLOW_DEF+w;console.log('slow motion: hook added');}else console.log('slow motion: hook present');
+const RT_OLD='o+=Math.max(0,Math.min(.1,(t-a)/1e3)),a=t;';
+const RT_NEW='o+=Math.max(0,Math.min(.1,(t-a)/1e3))*(self.__ptSlow||1),a=t;';
+if(w.includes(RT_NEW))console.log('slow motion: realtime clock patched');
+else if(w.includes(RT_OLD)){w=w.replace(RT_OLD,RT_NEW);console.log('slow motion: realtime clock patched');}
+else throw new Error('slow motion: realtime clock anchor missing');
+const CC_OLD='const e=Math.max(0,i-a);let r=s.frames+e;';
+const CC_NEW='const e=Math.max(0,i-a)*(self.__ptSlow||1);let r=s.frames+e;';
+if(w.includes(CC_NEW))console.log('slow motion: control lookahead patched');
+else if(w.includes(CC_OLD)){w=w.replace(CC_OLD,CC_NEW);console.log('slow motion: control lookahead patched');}
+else throw new Error('slow motion: control lookahead anchor missing');
 const STEP='var add=s-1+(car.__ptAcc||0),ex=Math.floor(add+1e-9);car.__ptAcc=add-ex;';
 if(w.includes(STEP)){w=w.replace(STEP,'var ex=0;car.__ptAcc=0;');console.log('extra steps: off');}else console.log('extra steps: already off');
 w=w.split('g.__ptKmh').join('self.__ptKmh');

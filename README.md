@@ -4,8 +4,9 @@ An overlay mod for [PolyTrack](https://app-polytrack.kodub.com) 0.6.3, the self-
 talks to, a browser extension that runs it on the official game page, and tooling that learns to
 drive the car.
 
-`mod5.js` is the whole overlay — camera, replays, ghost cars, HUD, graphics and cheat settings,
-leaderboard tools, a move editor, an input optimizer and a trained "brain" that drives the car.
+`mod5.js` is the whole overlay — camera, replays, ghost cars, HUD, graphics, cheat settings and
+slow motion, leaderboard tools, a move editor, an input optimizer and a trained "brain" that
+drives the car.
 It is injected into the game's own bundle, so it runs against the real physics, the real race
 clock and the real leaderboard code rather than reimplementing them.
 
@@ -66,7 +67,9 @@ the self-hosted API. A build that names no way in keeps the switch out of the pa
 - `node rebuild_polymod.cjs <dir>` — replaces the mod block inside an extracted copy of the
   game's `main.bundle.js` (the directory needs `main.bundle.js` and
   `simulation_worker.bundle.js` from the game itself), applies the multiplayer shim, the speed
-  and record hooks and the verify-frames patch. The result is what `web/` serves.
+  and record hooks, the verify-frames patch and the slow-motion clock: the worker's realtime loop
+  and control lookahead scale with the Slow motion tab's speed factor (`ptSlow` message), which
+  slows the car, ghost cars and rivals together. The result is what `web/` serves.
 - `node build_brain.cjs` — refreshes the brain hook in `web/simulation_worker.bundle.js` in
   place, for when only that part changed. Idempotent.
 - `node patch_web_api.cjs [api-base]` — points an extracted web build at a self-hosted API and

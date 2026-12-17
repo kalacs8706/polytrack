@@ -2,7 +2,7 @@
 const keys=Object.create(null);
 const DEFAULTS={left:"KeyJ",right:"KeyL",up:"KeyI",down:"KeyK",menu:"ShiftRight",resetCam:"KeyC"};
 const ACTIONS=[["left","Orbit left"],["right","Orbit right"],["up","Camera up"],["down","Camera down"],["menu","Menu key"],["resetCam","Reset view key"]];
-const STORE="ptCamBindings",GFXKEY="ptGfx",HUDKEY="ptHud",CHEATKEY="ptCheats",PANELKEY="ptPanel";
+const STORE="ptCamBindings",GFXKEY="ptGfx",HUDKEY="ptHud",CHEATKEY="ptCheats",SLOWKEY="ptSlowMotion",PANELKEY="ptPanel";
 const LANGKEY="ptLang";const TOUCH=(function(){try{return("ontouchstart"in window)||(navigator.maxTouchPoints||0)>0||!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches)}catch(e){return!1}})();let lang="de";try{const lv=localStorage.getItem(LANGKEY);if("en"===lv||"de"===lv)lang=lv}catch(e){}
 const bind=Object.assign({},DEFAULTS);
 try{const saved=JSON.parse(localStorage.getItem(STORE)||"null");if(saved&&"object"==typeof saved)for(const k in DEFAULTS)"string"==typeof saved[k]&&saved[k]&&(bind[k]=saved[k])}catch(e){}
@@ -10,6 +10,11 @@ const gfx=Object.assign({scale:1,wireframe:!1,fov:1,dist:1,aa:"game"},(function(
 const hud=Object.assign({progress:!1,keys:!1,pos:"top"},(function(){try{const v=JSON.parse(localStorage.getItem(HUDKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheat=Object.assign({speed:1,grip:1,others:!1},(function(){try{const v=JSON.parse(localStorage.getItem(CHEATKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheatState=()=>({speed:cheat.speed,grip:cheat.grip,others:!!cheat.others});
+const slow=Object.assign({factor:1},(function(){try{const v=JSON.parse(localStorage.getItem(SLOWKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
+const slowNow=()=>{const v=+slow.factor;return isFinite(v)&&v>0?Math.max(.05,Math.min(1,v)):1};
+const saveSlow=()=>persist(SLOWKEY,{factor:slowNow()});
+const syncSlow=()=>{try{const w=window.__ptSimWorker;if(w)w.postMessage({ptSlow:slowNow()})}catch(e){}};
+window.__ptSlowFactor=slowNow;
 window.__ptGhostRate=()=>1;
 window.__ptAA=function(gameValue){try{if("off"===gfx.aa)return!1;if("msaa"===gfx.aa)return!0;return!!gameValue}catch(e){return gameValue}};
 window.__ptCheatSpeed=function(){try{return Math.max(1,Math.min(4,+cheat.speed||1))}catch(e){return 1}};try{window.__ptStallTrace=JSON.parse(localStorage.getItem("ptStallTrace")||"null")}catch(e){}
@@ -102,7 +107,7 @@ window.__ptCamPatch="PolyMod UI + IJKL orbit + HUD/gfx/debug/AA + drag/resize";
 function saveCheat(){persist(CHEATKEY,cheat)}
 function syncCheat(){try{const w=window.__ptSimWorker;if(w)w.postMessage({ptCheat:cheatState()})}catch(e){}}
 (function(){try{const P=Worker.prototype;if(P.__ptCheatHooked)return;const post=P.postMessage;
-P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptSimWorker=this,window.__ptRawPost=post;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}
+P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptSimWorker=this,window.__ptRawPost=post;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();c.ptSlow=slowNow();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}
 // The brain is armed as its own message: the worker returns early on a message that carries
 // ptBrain, so folding it into the Init/CreateCar post would lose that post. A new race builds
 // a new worker, which is exactly when it has to be told again.
@@ -442,6 +447,22 @@ pane.appendChild(restart);
 pane.appendChild(el("div","pt-hint","Car speed raises the engine force inside the physics module, so acceleration and top speed scale while the race clock, checkpoints and every other car keep real timing. PolyTrack builds the physics module once at launch, so a new speed takes effect the next time you start the game. The engine force applies to every car simulated in that module, so rivals get it too. Grip above 1 makes the car resist sliding, below 1 lets it drift wide. Ghost cars replay a recorded run, so no extra multiplier is applied to them. Active while driving, not during replay playback."));cheatStatEl=el("div","pt-hint","Waiting for live telemetry..."),pane.appendChild(cheatStatEl)
 }
 
+/* ---------- Slow motion tab ---------- */
+Object.assign(DE,{"Slow motion":"Zeitlupe","Game speed":"Spieltempo","Presets":"Vorlagen","Normal speed":"Normales Tempo","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt.":"Die Zeitlupe bremst die Spieluhr beim Fahren: Dein Auto, Geisterautos und Gegner werden gemeinsam langsamer. 1,00 ist normales Tempo, 0,50 ist halbes Tempo. Die Rennuhr z\u00e4hlt Simulationsframes, die Zeit bleibt daher dieselbe wie bei normalem Tempo. Stelle vor einem echten Versuch auf 1\u00d7 zur\u00fcck."});
+const SLOWMODES=[[1,"1\u00d7"],[.5,"0.5\u00d7"],[.25,"0.25\u00d7"],[.1,"0.1\u00d7"]];
+function buildSlowTab(pane){
+let syncPresets=()=>{};
+const setSlow=v=>{slow.factor=Math.max(.05,Math.min(1,+v||1)),saveSlow(),syncSlow();const sr=sliderRefs["Game speed"];sr&&sr.__ptSet&&sr.__ptSet(slowNow());syncPresets()};
+sliderRow(pane,"Game speed",.1,1,.05,()=>slowNow(),(v)=>{slow.factor=v,saveSlow(),syncSlow(),syncPresets()});
+const row=el("div","pt-row");row.appendChild(el("span","pt-label","Presets"));
+const seg=el("div","pt-seg"),btns=[];
+syncPresets=()=>{const cur=slowNow();for(const b of btns)b.classList.toggle("active",Math.abs(+b.dataset.slow-cur)<.001)};
+for(const pair of SLOWMODES){const b=el("button","pt-segbtn",pair[1]);b.type="button";b.dataset.slow=String(pair[0]);b.addEventListener("click",(e=>{e.preventDefault(),setSlow(pair[0])}));btns.push(b),seg.appendChild(b)}
+row.appendChild(seg),pane.appendChild(row),syncPresets();
+const reset=el("button","pt-wide pt-secondary","Normal speed");reset.type="button";reset.addEventListener("click",(e=>{e.preventDefault(),setSlow(1)}));pane.appendChild(reset);
+pane.appendChild(el("div","pt-hint","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt."));
+}
+
 /* ---------- Debug tab ---------- */
 Object.assign(DE,{"Track model":"Streckenmodell","gates":"Toren","corners":"Kurven","AI inputs":"KI-Eingaben","no optimize run":"keine Optimierung"});
 function fillDebug(){
@@ -483,6 +504,7 @@ para("Replays \u2014 the runs stored for your profile. \u25b6 loads that run's t
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
+para("Slow motion \u2014 slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1\u00d7 is normal speed; 0.50\u00d7, 0.25\u00d7 and 0.10\u00d7 are presets. Reset to 1\u00d7 before a real attempt.");
 para("Debug \u2014 FPS, frame time, draw calls, car position, the track model, the AI's live track/key inputs while an optimize run is going, and Copy diagnostics for bug reports.");
 head("Antialiasing");
 para("Game follows PolyTrack's own Antialiasing setting, so the in-game toggle keeps working. Off and MSAA override the WebGL context and only take effect after restarting the game. SSAA 1.5\u00d7 and 2\u00d7 render larger and downsample, which is instant and can be combined with MSAA. On a weak GPU use SSAA 1.5\u00d7, or leave the render scale near 1.00.");
@@ -2976,6 +2998,7 @@ addTab("Brain",buildBrainTab);
 addTab("HUD",buildHudTab);
 addTab("Graphics",buildGraphicsTab);
 addTab("Cheats",buildCheatsTab);
+addTab("Slow motion",buildSlowTab);
 if(APIBASE)addTab("Admin",buildAdminTab);
 // Only a packaged build carries build-info.json, so the web build and the extension never see it.
 loadBuildInfo().then((function(info){if(!info)return;ptBuildInfo=info,addTab("Update",buildUpdateTab)}));
