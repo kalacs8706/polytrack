@@ -14,7 +14,7 @@ const slow=Object.assign({factor:1},(function(){try{const v=JSON.parse(localStor
 const slowNow=()=>{const v=+slow.factor;return isFinite(v)&&v>0?Math.max(.05,Math.min(1,v)):1};
 const saveSlow=()=>persist(SLOWKEY,{factor:slowNow()});
 const syncSlow=()=>{try{const w=window.__ptSimWorker;if(w)w.postMessage({ptSlow:slowNow()})}catch(e){}};
-window.__ptSlowFactor=slowNow;
+window.__ptSlowFactor=slowNow;window.__ptSlowUsed=!1;
 window.__ptGhostRate=()=>1;
 window.__ptAA=function(gameValue){try{if("off"===gfx.aa)return!1;if("msaa"===gfx.aa)return!0;return!!gameValue}catch(e){return gameValue}};
 window.__ptCheatSpeed=function(){try{return Math.max(1,Math.min(4,+cheat.speed||1))}catch(e){return 1}};try{window.__ptStallTrace=JSON.parse(localStorage.getItem("ptStallTrace")||"null")}catch(e){}
@@ -107,14 +107,14 @@ window.__ptCamPatch="PolyMod UI + IJKL orbit + HUD/gfx/debug/AA + drag/resize";
 function saveCheat(){persist(CHEATKEY,cheat)}
 function syncCheat(){try{const w=window.__ptSimWorker;if(w)w.postMessage({ptCheat:cheatState()})}catch(e){}}
 (function(){try{const P=Worker.prototype;if(P.__ptCheatHooked)return;const post=P.postMessage;
-P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptSimWorker=this,window.__ptRawPost=post;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();c.ptSlow=slowNow();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}
+P.postMessage=function(m,t){try{if(m&&"object"==typeof m&&!ArrayBuffer.isView(m)){window.__ptRawPost=post;if(window.__ptSimWorker!==this){window.__ptSimWorker=this,window.__ptSlowUsed=!1}if(3===m.messageType&&null==m.carRecording)window.__ptSlowUsed=!1;const c={};for(const k in m)c[k]=m[k];c.ptCheat=cheatState();c.ptSlow=slowNow();if(window.__ptAutoRecPending){c.ptAutoRec=window.__ptAutoRecPending;window.__ptAutoRecPending=null}m=c,window.__ptLastWorkerMsg=c}}catch(e){}
 // The brain is armed as its own message: the worker returns early on a message that carries
 // ptBrain, so folding it into the Init/CreateCar post would lose that post. A new race builds
 // a new worker, which is exactly when it has to be told again.
 const ret=void 0===t?post.call(this,m):post.call(this,m,t);
 try{if(window.__ptBrainPending&&m&&"object"==typeof m&&(0===m.messageType||3===m.messageType))post.call(this,{ptBrain:window.__ptBrainPending})}catch(e){}
 return ret};
-const addL=P.addEventListener;P.addEventListener=function(t,f,o){try{if("message"===t&&!this.__ptTapped){this.__ptTapped=1;addL.call(this,"message",function(ev){try{const d=ev&&ev.data;if(d&&d.ptCheatAck)window.__ptAckStats=d.ptCheatAck;if(d&&d.ptCtl){window.__ptCtlQ.push(d.ptCtl)}if(d&&"ptBrainReady" in d){try{window.__ptBrainReady&&window.__ptBrainReady(!!d.ptBrainReady)}catch(e){}}if(d&&"ptBrainNow" in d)window.__ptBrainNow=d.ptBrainNow||null;if(d&&"ptAutoReady" in d){try{window.__ptAutoReady&&window.__ptAutoReady(!!d.ptAutoReady)}catch(e){}}if(d&&d.ptStallTrace){window.__ptStallTrace=d.ptStallTrace;try{localStorage.setItem("ptStallTrace",JSON.stringify(d.ptStallTrace))}catch(e){};console.warn("[pt stall] frame "+d.ptStallTrace.at[0]+" at "+d.ptStallTrace.at[1]+" km/h")}}catch(e){}})}}catch(e){}return addL.call(this,t,f,o)};
+const addL=P.addEventListener;P.addEventListener=function(t,f,o){try{if("message"===t&&!this.__ptTapped){this.__ptTapped=1;addL.call(this,"message",function(ev){try{const d=ev&&ev.data;if(d&&d.ptCheatAck)window.__ptAckStats=d.ptCheatAck;if(d&&d.ptSlowUsed)window.__ptSlowUsed=!0;if(d&&d.ptCtl){window.__ptCtlQ.push(d.ptCtl)}if(d&&"ptBrainReady" in d){try{window.__ptBrainReady&&window.__ptBrainReady(!!d.ptBrainReady)}catch(e){}}if(d&&"ptBrainNow" in d)window.__ptBrainNow=d.ptBrainNow||null;if(d&&"ptAutoReady" in d){try{window.__ptAutoReady&&window.__ptAutoReady(!!d.ptAutoReady)}catch(e){}}if(d&&d.ptStallTrace){window.__ptStallTrace=d.ptStallTrace;try{localStorage.setItem("ptStallTrace",JSON.stringify(d.ptStallTrace))}catch(e){};console.warn("[pt stall] frame "+d.ptStallTrace.at[0]+" at "+d.ptStallTrace.at[1]+" km/h")}}catch(e){}})}}catch(e){}return addL.call(this,t,f,o)};
 P.__ptCheatHooked=!0}catch(e){}})();
 const persist=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 const save=()=>persist(STORE,bind),saveGfx=()=>persist(GFXKEY,gfx),saveHud=()=>persist(HUDKEY,hud);
@@ -448,7 +448,7 @@ pane.appendChild(el("div","pt-hint","Car speed raises the engine force inside th
 }
 
 /* ---------- Slow motion tab ---------- */
-Object.assign(DE,{"Slow motion":"Zeitlupe","Game speed":"Spieltempo","Presets":"Vorlagen","Normal speed":"Normales Tempo","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt.":"Die Zeitlupe bremst die Spieluhr beim Fahren: Dein Auto, Geisterautos und Gegner werden gemeinsam langsamer. 1,00 ist normales Tempo, 0,50 ist halbes Tempo. Die Rennuhr z\u00e4hlt Simulationsframes, die Zeit bleibt daher dieselbe wie bei normalem Tempo. Stelle vor einem echten Versuch auf 1\u00d7 zur\u00fcck."});
+Object.assign(DE,{"Slow motion":"Zeitlupe","Game speed":"Spieltempo","Presets":"Vorlagen","Normal speed":"Normales Tempo","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard.":"Die Zeitlupe bremst die Spieluhr beim Fahren: Dein Auto, Geisterautos und Gegner werden gemeinsam langsamer. 1,00 ist normales Tempo, 0,50 ist halbes Tempo. Die Rennuhr z\u00e4hlt Simulationsframes, die Zeit bleibt daher dieselbe wie bei normalem Tempo. Stelle vor einem echten Versuch auf 1\u00d7 zur\u00fcck. Mit Zeitlupe gefahrene Fahrten bekommen 1 ms auf ihre Zeit, bevor sie an die Rangliste gesendet werden."});
 const SLOWMODES=[[1,"1\u00d7"],[.5,"0.5\u00d7"],[.25,"0.25\u00d7"],[.1,"0.1\u00d7"]];
 function buildSlowTab(pane){
 let syncPresets=()=>{};
@@ -460,7 +460,7 @@ syncPresets=()=>{const cur=slowNow();for(const b of btns)b.classList.toggle("act
 for(const pair of SLOWMODES){const b=el("button","pt-segbtn",pair[1]);b.type="button";b.dataset.slow=String(pair[0]);b.addEventListener("click",(e=>{e.preventDefault(),setSlow(pair[0])}));btns.push(b),seg.appendChild(b)}
 row.appendChild(seg),pane.appendChild(row),syncPresets();
 const reset=el("button","pt-wide pt-secondary","Normal speed");reset.type="button";reset.addEventListener("click",(e=>{e.preventDefault(),setSlow(1)}));pane.appendChild(reset);
-pane.appendChild(el("div","pt-hint","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt."));
+pane.appendChild(el("div","pt-hint","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. Reset to 1\u00d7 before a real attempt. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard."));
 }
 
 /* ---------- Debug tab ---------- */
@@ -504,7 +504,7 @@ para("Replays \u2014 the runs stored for your profile. \u25b6 loads that run's t
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
-para("Slow motion \u2014 slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1\u00d7 is normal speed; 0.50\u00d7, 0.25\u00d7 and 0.10\u00d7 are presets. Reset to 1\u00d7 before a real attempt.");
+para("Slow motion \u2014 slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1\u00d7 is normal speed; 0.50\u00d7, 0.25\u00d7 and 0.10\u00d7 are presets. Reset to 1\u00d7 before a real attempt. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard.");
 para("Debug \u2014 FPS, frame time, draw calls, car position, the track model, the AI's live track/key inputs while an optimize run is going, and Copy diagnostics for bug reports.");
 head("Antialiasing");
 para("Game follows PolyTrack's own Antialiasing setting, so the in-game toggle keeps working. Off and MSAA override the WebGL context and only take effect after restarting the game. SSAA 1.5\u00d7 and 2\u00d7 render larger and downsample, which is instant and can be combined with MSAA. On a weak GPU use SSAA 1.5\u00d7, or leave the render scale near 1.00.");
@@ -698,6 +698,9 @@ const op=XP.open,se=XP.send;
 XP.open=function(m,u){try{this.__ptUrl=String(u||"");this.__ptMethod=String(m||"GET").toUpperCase()}catch(e){}return op.apply(this,arguments)};
 XP.send=function(b){try{
 if("POST"===this.__ptMethod&&/\/leaderboard(\?|$)/.test(this.__ptUrl||"")&&"string"==typeof b){
+// A run driven with slow motion gets the same +1 ms margin the Move editor adds, so the
+// time sent to the board sits one frame above the run's finish frame.
+if(window.__ptSlowUsed)b=b.replace(/(^|&)frames=(\d+)(?=&|$)/,function(_,p,n){return p+"frames="+(parseInt(n,10)+1)});
 if(-1===b.indexOf("&speed=")){const s=cheatState();b+="&speed="+encodeURIComponent(String(s.speed))+"&grip="+encodeURIComponent(String(s.grip))}
 // Every finished run that leaves through PolyMod carries this label.
 if(-1===b.indexOf("&polymod="))b+="&polymod=1";
@@ -3265,6 +3268,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 

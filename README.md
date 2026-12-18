@@ -30,8 +30,9 @@ or **Private** (the self-hosted server). It covers the cheat badges and autopilo
 game's leaderboard, the Copy run list and the Move editor's board, so they cannot disagree about
 where a row came from.
 
-The game's own leaderboard follows the same choice. The track screen carries a small
-**Board: Public/Private** bar with a switch, and the mod moves the game's own requests for that
+The game's own leaderboard follows the same choice. A run driven with Slow motion gets 1 ms
+added to its time before it is sent, the same +1 ms margin the Move editor uses. The track screen
+carries a small **Board: Public/Private** bar with a switch, and the mod moves the game's own requests for that
 board — its list, your own row and the recordings behind a row — to the selected server. Reopen
 the screen after switching, because its list was loaded before the click. Signing in stays on the
 server the build already used, so a run still lands with the profile it was driven under. The
@@ -69,7 +70,9 @@ the self-hosted API. A build that names no way in keeps the switch out of the pa
   `simulation_worker.bundle.js` from the game itself), applies the multiplayer shim, the speed
   and record hooks, the verify-frames patch and the slow-motion clock: the worker's realtime loop
   and control lookahead scale with the Slow motion tab's speed factor (`ptSlow` message), which
-  slows the car, ghost cars and rivals together. The result is what `web/` serves.
+  slows the car, ghost cars and rivals together. The worker also reports when a real run was
+  driven below 1×, so the submission hook adds the +1 ms margin to that run's time before it is
+  sent. The result is what `web/` serves.
 - `node build_brain.cjs` — refreshes the brain hook in `web/simulation_worker.bundle.js` in
   place, for when only that part changed. Idempotent.
 - `node patch_web_api.cjs [api-base]` — points an extracted web build at a self-hosted API and
