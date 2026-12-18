@@ -31,7 +31,9 @@ game's leaderboard, the Copy run list and the Move editor's board, so they canno
 where a row came from.
 
 The game's own leaderboard follows the same choice. A run driven with Slow motion gets 1 ms
-added to its time before it is sent, the same +1 ms margin the Move editor uses. The track screen
+added to its time before it is sent, the same +1 ms margin the Move editor uses. Slow motion
+has a toggle in its tab and a rebindable key (T by default) that switch it on and off without
+losing the chosen speed. The track screen
 carries a small **Board: Public/Private** bar with a switch, and the mod moves the game's own requests for that
 board — its list, your own row and the recordings behind a row — to the selected server. Reopen
 the screen after switching, because its list was loaded before the click. Signing in stays on the
