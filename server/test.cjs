@@ -158,6 +158,52 @@ const base = "https://api.test";
     assert.ok(raw === "null" || typeof JSON.parse(raw) === "number", "got " + raw);
   });
 
+  check("POST leaderboard keeps one run per person (the best time)", async () => {
+    const w = (await import("./index.js")).default;
+    const runs = [];
+    const keep = { seq: 7, frames: 18075 };
+    const D = {
+      prepare(sql) {
+        const stmt = { sql, args: [] };
+        stmt.bind = (...args) => {
+          stmt.args = args;
+          return stmt;
+        };
+        stmt.first = async () => (/FROM entries/i.test(sql) ? keep : null);
+        stmt.all = async () => ({ results: [] });
+        stmt.run = async () => {
+          runs.push({ sql, args: stmt.args });
+          return { success: true };
+        };
+        return stmt;
+      },
+      batch: async () => [],
+    };
+    const post = (frames) =>
+      w.fetch(
+        new Request(base + "/v6/leaderboard", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `userToken=tok&trackId=t&nickname=Racer&frames=${frames}&recording=r${frames}`,
+        }),
+        { DB: D },
+      );
+    let res = await post(19000);
+    assert.equal(res.status, 200);
+    assert.equal(runs.length, 0, "a slower run must not touch the board");
+    res = await post(17000);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "null");
+    const upd = runs.find((r) => /^UPDATE entries/i.test(r.sql));
+    assert.ok(upd, "a faster run must replace the stored row");
+    assert.equal(upd.args[3], 17000);
+    assert.equal(upd.args[upd.args.length - 1], 7);
+    assert.ok(
+      runs.some((r) => /^DELETE FROM entries WHERE track_id = \? AND token = \? AND seq <> \?/i.test(r.sql)),
+      "any other row of the same player must be removed",
+    );
+  });
+
   check("POST leaderboard rejects bad frames", async () => {
     const res = await call("/v6/leaderboard", {
       method: "POST",

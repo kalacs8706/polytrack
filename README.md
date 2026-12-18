@@ -46,6 +46,10 @@ with unverified runs included, so the line also stays when the game's own line i
 example after the +1 ms slow-motion rule moves the stored time). The self-hosted server hashes
 tokens with the full 64-hex SHA-256, the same `userTokenHash` the game sends.
 
+The self-hosted board keeps one run per person per track: it stores the best time. A slower run
+is dropped, a faster run replaces the stored one, and older duplicate rows are removed when the
+server starts. PolyTrack's own board is run by PolyTrack, so its rows are not changed here.
+
 Every run PolyMod sends carries the PolyMod label. On the self-hosted server it is a field of the
 run. PolyTrack's own board has no such field, so after that board accepts a run the mod reports
 the run to the self-hosted API's label list (`v6/polymod/mark`). The Admin tab reads that list

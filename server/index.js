@@ -102,6 +102,19 @@ async function ensureSchema(env) {
       await env.DB.prepare(sql).run();
     } catch {}
   }
+  // One run per person per track: keep the fastest row (oldest on a tie) and remove the rest.
+  // Runs from before this rule may have piled up, so every cold start trims them.
+  try {
+    await env.DB.prepare(
+      `DELETE FROM entries WHERE EXISTS (
+         SELECT 1 FROM entries AS b
+          WHERE b.track_id = entries.track_id AND b.token = entries.token
+            AND (b.ms < entries.ms
+              OR (b.ms = entries.ms AND b.created_at < entries.created_at)
+              OR (b.ms = entries.ms AND b.created_at = entries.created_at AND b.seq < entries.seq))
+       )`,
+    ).run();
+  } catch {}
   schemaReady = true;
 }
 
@@ -279,6 +292,41 @@ async function submitEntry(req, env) {
   // PolyMod stamps every run it sends with polymod=1 so the admin menu can list those runs.
   const polymod = /^(?:1|true|yes|on)$/i.test(String(f.get("polymod") || "")) ? 1 : 0;
   if (!token || !trackId || frames <= 0) return text("bad request", 400);
+  // One run per person per track: the board keeps only the player's best run, so a slower run is
+  // dropped and a faster run replaces the row already there.
+  const prev = await env.DB.prepare(
+    "SELECT seq, frames FROM entries WHERE track_id = ? AND token = ? ORDER BY ms ASC, created_at ASC, seq ASC LIMIT 1",
+  )
+    .bind(trackId, token)
+    .first();
+  if (prev) {
+    if (frames >= prev.frames) return json(null);
+    await env.DB.prepare(
+      `UPDATE entries SET nickname = ?, country_code = ?, car_style = ?, frames = ?, ms = ?,
+              recording = ?, verified_state = ?, created_at = ?, cheat_speed = ?, cheat_grip = ?, polymod = ?
+        WHERE seq = ?`,
+    )
+      .bind(
+        nickname,
+        f.get("countryCode") || null,
+        f.get("carStyle") || "",
+        frames,
+        frames,
+        f.get("recording") || "",
+        VERIFIED_STATE,
+        Date.now(),
+        speed,
+        grip,
+        polymod,
+        prev.seq,
+      )
+      .run();
+    // Drop any other row the same player already had on this track.
+    await env.DB.prepare("DELETE FROM entries WHERE track_id = ? AND token = ? AND seq <> ?")
+      .bind(trackId, token, prev.seq)
+      .run();
+    return json(null);
+  }
   await env.DB.prepare(
     `INSERT INTO entries (track_id, token, nickname, country_code, car_style, frames, ms, recording, verified_state, created_at, cheat_speed, cheat_grip, polymod)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
