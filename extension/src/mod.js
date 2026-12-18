@@ -4,7 +4,7 @@ var c=window.__ptCompat&&window.__ptCompat.three,x=window.__ptCompat&&window.__p
 if(!c||!x||!n)throw new Error("PolyMod: compat.js and gameapi.js must load first");
 /*CAMERA_ORBIT_IJKL*/(function(){
 const keys=Object.create(null);
-const DEFAULTS={left:"KeyJ",right:"KeyL",up:"KeyI",down:"KeyK",menu:"ShiftRight",resetCam:"KeyC",slowToggle:"KeyT"};
+const DEFAULTS={left:"KeyJ",right:"KeyL",up:"KeyI",down:"KeyK",menu:"ShiftRight",resetCam:"KeyC",slowToggle:"KeyE"};
 const ACTIONS=[["left","Orbit left"],["right","Orbit right"],["up","Camera up"],["down","Camera down"],["menu","Menu key"],["resetCam","Reset view key"],["slowToggle","Slow motion key"]];
 const STORE="ptCamBindings",GFXKEY="ptGfx",HUDKEY="ptHud",CHEATKEY="ptCheats",SLOWKEY="ptSlowMotion",PANELKEY="ptPanel";
 const LANGKEY="ptLang";const TOUCH=(function(){try{return("ontouchstart"in window)||(navigator.maxTouchPoints||0)>0||!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches)}catch(e){return!1}})();let lang="de";try{const lv=localStorage.getItem(LANGKEY);if("en"===lv||"de"===lv)lang=lv}catch(e){}
@@ -473,9 +473,13 @@ syncPresets=()=>{const cur=slowFactor();for(const b of btns)b.classList.toggle("
 for(const pair of SLOWMODES){const b=el("button","pt-segbtn",pair[1]);b.type="button";b.dataset.slow=String(pair[0]);b.addEventListener("click",(e=>{e.preventDefault(),setSlow(pair[0])}));btns.push(b),seg.appendChild(b)}
 row.appendChild(seg),pane.appendChild(row),syncPresets();
 const reset=el("button","pt-wide pt-secondary","Normal speed");reset.type="button";reset.addEventListener("click",(e=>{e.preventDefault(),setSlow(1)}));pane.appendChild(reset);
+const krow=el("div","pt-row");krow.appendChild(el("span","pt-label","Slow motion key"));
+const kb=el("button","pt-key");kb.type="button",kb.dataset.act="slowToggle",kb.title="Click, then press a key";
+kb.addEventListener("click",(e=>{e.preventDefault(),e.stopPropagation(),capture="slowToggle",render()}));
+krow.appendChild(kb),pane.appendChild(krow);
 pane.appendChild(el("div","pt-hint","Slow motion slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1.00 is normal speed, 0.50 is half speed. The race clock counts simulation frames, so the time stays the same as at normal speed. The toggle switches slow motion on and off and keeps the chosen speed; the slow motion key does the same while you drive. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard."));
 slowUiSync=()=>{syncPresets(),syncToggle();const sr=sliderRefs["Game speed"];sr&&sr.__ptSet&&sr.__ptSet(slowFactor())};
-syncToggle();
+syncToggle(),render();
 }
 
 /* ---------- Debug tab ---------- */
