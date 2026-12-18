@@ -1,6 +1,7 @@
 // Local shape test: runs the Worker against a stub D1 and checks that each
 // response matches what the PolyTrack 0.6.3 client parser requires.
 const assert = require("node:assert");
+const crypto = require("node:crypto");
 
 const ENTRY = {
   seq: 7,
@@ -118,6 +119,26 @@ const base = "https://api.test";
     assert.equal(typeof e.cheatSpeed, "number");
     assert.equal(typeof e.cheatGrip, "number");
     assert.equal(e.polymod, 1);
+  });
+
+  check("GET leaderboard matches the player's full 64-hex token hash", async () => {
+    const h = crypto.createHash("sha256").update(ENTRY.token).digest("hex");
+    const res = await call(
+      `/v6/leaderboard?version=0.6.3&trackId=t&skip=0&amount=10&onlyVerified=false&userTokenHash=${h}`,
+    );
+    const b = await body(res);
+    assert.equal(res.status, 200);
+    assert.equal(b.entries[0].userId, h);
+    assert.ok(b.userEntry, "userEntry field is missing");
+    assert.equal(b.userEntry.position, 1);
+    assert.equal(b.userEntry.frames, ENTRY.frames);
+    assert.equal(b.userEntry.id, ENTRY.seq);
+    const one = await body(
+      await call(
+        `/v6/leaderboardUserEntry?version=0.6.3&trackId=t&userTokenHash=${h}&onlyVerified=false`,
+      ),
+    );
+    assert.equal(one.position, 1);
   });
 
   check("GET leaderboardUserEntry -> null when unknown", async () => {

@@ -129,10 +129,12 @@ const int = (value, fallback = 0) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The game sends the full SHA-256 hex of the token as userTokenHash (64 hex chars), and
+// PolyTrack's own board returns the same full hash as userId, so the own board has to match it
+// or the game never finds the player's own row or their place on the track screen.
 async function tokenHash(token) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return [...new Uint8Array(digest)]
-    .slice(0, 16)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }

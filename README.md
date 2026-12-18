@@ -40,6 +40,12 @@ finished run itself goes to the selected board: the mod takes the game's own sco
 sends it there, and if that server refuses it, the same run goes to the board the build uses, so a
 finish is never lost. The Move editor's Submit picks its board on its own.
 
+The **Personal best** box on the track screen shows the player's place and percentage
+(`17 000th (1.93%)`) on either board. The mod reads the player's own row from the selected board
+with unverified runs included, so the line also stays when the game's own line is blank (for
+example after the +1 ms slow-motion rule moves the stored time). The self-hosted server hashes
+tokens with the full 64-hex SHA-256, the same `userTokenHash` the game sends.
+
 Every run PolyMod sends carries the PolyMod label. On the self-hosted server it is a field of the
 run. PolyTrack's own board has no such field, so after that board accepts a run the mod reports
 the run to the self-hosted API's label list (`v6/polymod/mark`). The Admin tab reads that list

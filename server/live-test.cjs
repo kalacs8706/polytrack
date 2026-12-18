@@ -32,8 +32,9 @@ const assert = {
   },
 };
 
-// The Worker hashes the token with SHA-256 and keeps the first 16 bytes (32 hex chars).
-const hex = (n) => crypto.createHash("sha256").update(n).digest("hex").slice(0, 32);
+// The Worker hashes the token with SHA-256 and returns the full 64-hex hash, like the game
+// client sends as userTokenHash and like PolyTrack's own board returns as userId.
+const hex = (n) => crypto.createHash("sha256").update(n).digest("hex");
 
 check("relay is deployed", async () => {
   let last = null;

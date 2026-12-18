@@ -55,7 +55,7 @@ function listHistory(){const out=[];try{for(const k of Object.keys(localStorage)
 function pruneHistory(){try{const all=listHistory();if(all.length<=160)return;all.sort(((a,b)=>a.at-b.at));for(let i=0;i<all.length-160;i++)try{localStorage.removeItem(all[i].key)}catch(e){}}catch(e){}}
 function archiveRecord(key,val){try{const m=RECORD_RE.exec(key);if(!m||!val)return;const old=localStorage.getItem(key);if(!old||old===val)return;let o=null;try{o=JSON.parse(old)}catch(e){return}if(!o||"string"!=typeof o.recording||!o.recording||"number"!=typeof o.frames)return;const id=m[4].toLowerCase(),at=Date.now();localStorage.setItem(HISTKEY+m[2]+"_"+m[3]+"_"+id+"_"+o.frames+"_"+at,JSON.stringify({slot:Number(m[2]),kind:m[3],prefix:m[1],id:id,frames:o.frames,recording:o.recording,at:at}));pruneHistory()}catch(e){}}
 (function(){try{const SP=Storage.prototype;if(SP.__ptRecHooked)return;SP.__ptRecHooked=1;const si=SP.setItem,gi=SP.getItem;SP.setItem=function(k,v){try{"string"==typeof k&&archiveRecord(k,v)}catch(e){}return si.call(this,k,v)};SP.getItem=function(k){const v=gi.call(this,k);try{if("string"==typeof k){const m=RECORD_RE.exec(k);if(m)setCurTrack(m[4])}}catch(e){}return v}}catch(e){}})();
-(function(){try{const byUrl={};for(const id in OFFICIAL)byUrl[OFFICIAL[id].url]=id;const mark=u=>{try{const raw=String(u),tq=/[?&]trackId=([0-9a-f]{64})/i.exec(raw);if(tq)return setCurTrack(tq[1]);const s=raw.split("?")[0].split("#")[0];if(byUrl[s])return setCurTrack(byUrl[s]);const m=/tracks\/[^?#]*?([0-9a-f]{64})\.track/i.exec(s);if(m)trackUrls[m[1].toLowerCase()]=raw,setCurTrack(m[1])}catch(e){}};const f=window.fetch;if(f&&!f.__ptHooked){const wf=function(i){try{mark("string"==typeof i?i:i&&i.url)}catch(e){}return f.apply(this,arguments)};wf.__ptHooked=1,window.fetch=wf}const op=XMLHttpRequest.prototype.open;if(op&&!op.__ptHooked){const wo=function(m,u){try{mark(u)}catch(e){}return op.apply(this,arguments)};wo.__ptHooked=1,XMLHttpRequest.prototype.open=wo}}catch(e){}})();
+(function(){try{const byUrl={};for(const id in OFFICIAL)byUrl[OFFICIAL[id].url]=id;const mark=u=>{try{const raw=String(u),tq=/[?&]trackId=([0-9a-f]{64})/i.exec(raw);if(tq){const uh=/[?&]userTokenHash=([0-9a-f]{64})/i.exec(raw);uh&&(window.__ptUserHash=uh[1]);return setCurTrack(tq[1])}const s=raw.split("?")[0].split("#")[0];if(byUrl[s])return setCurTrack(byUrl[s]);const m=/tracks\/[^?#]*?([0-9a-f]{64})\.track/i.exec(s);if(m)trackUrls[m[1].toLowerCase()]=raw,setCurTrack(m[1])}catch(e){}};const f=window.fetch;if(f&&!f.__ptHooked){const wf=function(i){try{mark("string"==typeof i?i:i&&i.url)}catch(e){}return f.apply(this,arguments)};wf.__ptHooked=1,window.fetch=wf}const op=XMLHttpRequest.prototype.open;if(op&&!op.__ptHooked){const wo=function(m,u){try{mark(u)}catch(e){}return op.apply(this,arguments)};wo.__ptHooked=1,XMLHttpRequest.prototype.open=wo}}catch(e){}})();
 /* ---------- the menu/loading wordmark becomes the mod's name ---------- */
 // The logo is one 1000x200 image, and the game fades its loading screen in once that image has
 // loaded, so the image stays in the page (invisible and empty) and the name is drawn in the
@@ -1047,6 +1047,53 @@ setInterval(annotateLeaderboard,1200);
 
 function apiJsonAt(base,path,opt){return fetch(base+"/v6/"+path,opt).then(r=>{if(!r.ok){const e=new Error("http "+r.status);e.status=r.status;throw e}return r.json()})}
 function apiJson(path,opt){return apiJsonAt(APIBASE,path,opt)}
+
+/* ---------- place and percentage under the track screen's personal best ---------- */
+// The game draws "17 000th (1.93%)" in the trophy line, but only when the board answer names the
+// player's own row and the board time is not newer than the local record. Slow-motion runs carry
+// the +1 ms rule on the board, and unverified runs are filtered out of the game's own request, so
+// that line goes blank. The own server used to cut the token hash to 32 hex while the game sends
+// the full 64 hex. This block asks the selected board for the player's own row (unverified runs
+// included) and draws the place and percentage into the trophy line for both boards.
+let rankCache={key:"",at:0,data:undefined};
+function rankOrdinal(n){const m=n%100;return(m>=11&&m<=13)?"th":(n%10===1?"st":n%10===2?"nd":n%10===3?"rd":"th")}
+function rankParts(pos,total){
+const group=String(pos).replace(/\B(?=(\d{3})+(?!\d))/g," ")+rankOrdinal(pos);
+const pct=pos/total*100;
+const num=pct<1e-4?"0.0001":pct<10?pct.toFixed(4):pct<100?pct.toFixed(3):pct.toFixed(2);
+return [group,num];
+}
+function paintRankBadge(){
+try{
+const pb=document.querySelector(".track-info-ui .personal-best");
+if(!pb)return;
+const rows=pb.querySelectorAll(":scope > div");
+const row=rows[1];if(!row)return;
+const base=copyBase(),hash=window.__ptUserHash||"";
+if(!base||!curTrack.id||!hash)return;
+const key=boardSrc+"|"+curTrack.id+"|"+hash,now=Date.now();
+if(rankCache.key!==key||now-rankCache.at>20000){
+rankCache={key:key,at:now,data:undefined};
+fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=1&onlyVerified=false&userTokenHash="+encodeURIComponent(hash),{cache:"no-store"})
+.then(r=>r.ok?r.json():null)
+.then(d=>{if(rankCache.key!==key)return;const u=d&&d.userEntry,t=d&&d.total;rankCache.data=u&&u.position>0&&t>0?{position:u.position,total:t}:null})
+.catch(()=>{if(rankCache.key===key)rankCache.data=null});
+return;
+}
+const d=rankCache.data;if(!d)return;
+const parts=rankParts(d.position,d.total),label=parts[0]+" ("+parts[1]+"%)";
+if(row.getAttribute("data-ptrank")===label)return;
+const img=row.querySelector("img");
+row.textContent="";
+if(img)row.appendChild(img);
+row.appendChild(document.createTextNode(parts[0]));
+const sp=document.createElement("span");sp.className="faded";sp.textContent=" ("+parts[1]+"%)";
+row.appendChild(sp);
+row.setAttribute("data-ptrank",label);
+}catch(e){}
+}
+setInterval(paintRankBadge,700);
+boardHooks.add(function(){rankCache={key:"",at:0,data:undefined}});
 
 /* ---------- "Copy run" tab: put a leaderboard run on your own profile ---------- */
 // The tab lives inside the PolyMod panel (see addTab in buildUI). It reads the chosen run's
