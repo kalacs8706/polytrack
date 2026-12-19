@@ -3270,12 +3270,16 @@ function catchVerdict(sc){return sc>=0.85?{t:"Very likely the same inputs",r:1}:
 function catchPaintReport(report,en,rank,items){
 report.textContent="";
 const wrap=el("div","pt-replay"),top=el("div","pt-rtop");
+// The report is the answer the player reads after Check, so its text is larger than the list.
+wrap.style.fontSize="14px",wrap.style.padding="10px 12px";
+top.style.fontSize="16px",top.style.fontWeight="bold",top.style.marginBottom="6px";
 top.appendChild(el("span","pt-rname","#"+rank+" "+(en.nickname||"?")));
 top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
 wrap.appendChild(top);
 let worst=0,worstRank=0,worstName="";
 for(const it of items){
 const r=el("div","pt-rmeta","");
+r.style.fontSize="14px",r.style.lineHeight="1.5",r.style.whiteSpace="normal";
 if(it.error)r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+tr("inputs not available");
 else{
 const v=catchVerdict(it.score);
@@ -3287,7 +3291,7 @@ const sum=el("div","pt-rmeta","");
 if(!items.length)sum.textContent=tr("No other run on this board to compare with.");
 else if(worst>0){const v=catchVerdict(worst);sum.textContent=tr("Closest match")+": #"+worstRank+" "+worstName+" \u2014 "+Math.round(worst*100)+"% \u00b7 "+tr(v.t);if(v.r===1)sum.style.color="#ff8a8a";else if(v.r===2)sum.style.color="#ffd27a"}
 else sum.textContent=tr("No neighbour with stored inputs.");
-sum.style.marginTop="4px",sum.style.fontWeight="bold";
+sum.style.marginTop="8px",sum.style.fontWeight="bold",sum.style.fontSize="15px",sum.style.lineHeight="1.5",sum.style.whiteSpace="normal";
 wrap.appendChild(sum);
 report.appendChild(wrap)}
 async function catchRecording(base,id){
@@ -3295,15 +3299,19 @@ const d=await apiJsonAt(base,"recordings?version=0.6.3&ids="+encodeURIComponent(
 const r=Array.isArray(d)?d[0]:d;
 if(!r||"string"!=typeof r.recording||!r.recording)throw new Error("no recording");
 return r.recording}
-async function catchCheck(en,idx,rows,btn,say,report){
+async function catchCheck(en,idx,rows,btn,say,report,count){
 if(btn.disabled)return;
 btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
 say(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
 try{
 if(null==en.id)throw new Error(tr("This run has no stored inputs."));
 const base=copyBase(),a=catchToggles(await catchRecording(base,en.id));
-const order=[];
-for(let d=1;d<=CATCH_SIDE;d++){if(idx-d>=0)order.push({rank:idx-d+1,en:rows[idx-d]});if(idx+d<rows.length)order.push({rank:idx+d+1,en:rows[idx+d]})}
+// The nearest runs on the board come first: one place above, one below, then two, up to the
+// number the player typed in the "Runs to check" box.
+const want=Math.max(1,Math.min(32,Math.floor(Number(count)||8))),order=[];
+for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
+if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
+if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
 const items=await Promise.all(order.map((async o=>{
 const r={rank:o.rank,nickname:o.en.nickname||"?"};
 try{
@@ -3322,6 +3330,11 @@ finally{btn.disabled=!1;btn.textContent=old}
 function buildCatchTab(pane){
 const head=el("div","pt-row"),info=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini",tr("Refresh"));
 rfr.type="button",head.appendChild(info),head.appendChild(rfr),pane.appendChild(head);
+const cntRow=el("div","pt-row"),cntLab=el("span","pt-label",tr("Runs to check")),cntIn=document.createElement("input");
+// How many runs next to the selected one are pulled and compared: 8 means the 4 nearest above
+// and the 4 nearest below it (or fewer when the board ends first).
+cntIn.type="number",cntIn.className="pt-num",cntIn.min="1",cntIn.max="32",cntIn.step="1",cntIn.value="8",cntIn.title=tr("How many runs next to the selected run to compare with it"),cntIn.style.width="70px";
+cntRow.appendChild(cntLab),cntRow.appendChild(cntIn),pane.appendChild(cntRow);
 const status=el("div","pt-status",""),report=el("div","pt-list"),list=el("div","pt-list");
 pane.appendChild(status),pane.appendChild(report),pane.appendChild(list);
 pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, up to four on each side. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
@@ -3343,7 +3356,7 @@ const en=rows[i],row=el("div","pt-replay"),top=el("div","pt-rtop");
 top.appendChild(el("span","pt-rname","#"+(i+1)+" "+(en.nickname||"?")));
 top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
 const chk=el("button","pt-play",tr("Check"));chk.type="button",chk.title=tr("Compare this run's inputs with the runs next to it");
-chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report)}));
+chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value)}));
 top.appendChild(chk);row.appendChild(top);
 const badge=cheatBadgeText(en);row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
 list.appendChild(row)}
@@ -3760,6 +3773,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
