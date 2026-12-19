@@ -520,6 +520,7 @@ para("PolyMod is a local overlay: nothing is uploaded, every setting is stored i
 head("Tabs");
 para("Camera \u2014 orbit with IJKL or the arrow pad, and click any key button to rebind it, including the menu key and the view-reset key. Reset camera clears the orbit offset.");
 para("Replays \u2014 the runs stored for your profile. \u25b6 loads that run's track and plays it back in game.");
+para("Brain \u2014 the AI driver. Train learns a racing line from the fastest finished run on the selected track's board, then keeps improving by driving whole laps in the game's physics worker. Drive hands your car to the trained driver, and Progress lists every new best run with a \u25b6 button that replays it.");
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
@@ -2430,14 +2431,29 @@ async function copyToClipboard(text){
 try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return!0}}catch(e){}
 try{const ta=document.createElement("textarea");ta.value=text;ta.style.cssText="position:fixed;left:-9999px;top:0";document.body.appendChild(ta),ta.select();const ok=document.execCommand("copy");return ta.remove(),!!ok}catch(e){return!1}}
 
-/* ---------- Brain: let the network trained offline drive your car ---------- */
-// The brain is the run generator in tas/polytrack_brain.py: a small network that reads the car
-// every frame and presses the keys itself. Training needs hundreds of runs over several physics
-// processes, so it stays in Python; this tab only fetches the trained weights and the worker
-// runs the same forward pass (tools/ptphysics/brain.mjs is inlined into it by build_brain.cjs).
+/* ---------- Brain: the AI driver (line driver) and its in-page trainer ---------- */
+// Driver v3 learns a racing line from a finished run: the run is replayed on the game's own
+// physics and its line and speed become a path. While driving, the worker's inlined copy
+// (tools/ptphysics/brain.mjs) follows that path and steers with controller settings that the
+// trainer tunes by driving whole laps in the game's worker. Training runs here in the page, so
+// it works in the desktop app and the website without Node or Python. Every better run is kept
+// as a replay in the brain store (and in a local copy), so the AI's progress can always be
+// watched in the list below.
 const BRAIN_URL_KEY="ptBrainUrl",BRAIN_DEFAULT="https://polytrack-brain-jnt5kv-preview.freebuff.site";
 const brainBase=()=>{try{const v=localStorage.getItem(BRAIN_URL_KEY);return v&&v.trim()?v.trim().replace(/\/+$/,""):BRAIN_DEFAULT}catch(e){return BRAIN_DEFAULT}};
+const BPARAM_NAMES=["look","speed","dead","brake","hold"];
+const BPARAM_BOUNDS={look:[4,120],speed:[0.25,1.4],dead:[0.01,0.5],brake:[0,0.6],hold:[0,0.9]};
+const BPARAM_DEFAULTS={look:25,speed:0.85,dead:0.06,brake:0.08,hold:0.4};
+const BRAIN_PAIRS=5,BRAIN_HISTORY=10,BRAIN_LOCAL="ptBrainLocal_";
 window.__ptBrainOn=!1;window.__ptBrainPending=null;
+let brainTrain=null;
+Object.assign(DE,{"Train":"Trainieren","Stop training":"Training stoppen","Stopping\u2026":"Stoppt\u2026","Training":"Training","generation":"Generation","improved":"verbessert","no gain":"kein Gewinn","new best run":"neue Bestzeit","best lap":"beste Runde","path points":"Pfadpunkte","local copy":"lokale Kopie","Progress":"Fortschritt","No AI replay stored yet.":"Noch keine KI-Wiederholung gespeichert.","Replay the AI's best run":"Die beste Fahrt der KI wiedergeben","Load the best run for this track":"Die beste Fahrt dieser Strecke laden","Loading the fastest finished run for this track\u2026":"Die schnellste Fahrt im Ziel wird geladen\u2026","Train from the seed run again":"Neu aus der Startfahrt lernen","Learning the line from a finished run\u2026":"Die Linie wird aus einer Fahrt im Ziel gelernt\u2026","The stored driver is from an older version \u2014 press Train to build the new one.":"Der gespeicherte KI-Fahrer ist von einer \u00e4lteren Version \u2014 dr\u00fccke Trainieren, um einen neuen zu bauen.","That run is too short to learn a line from.":"Diese Fahrt ist zu kurz, um eine Linie daraus zu lernen.","The seed run did not finish in the game's physics \u2014 try another run.":"Die Startfahrt erreichte im Ziel die Physik des Spiels nicht \u2014 versuche eine andere Fahrt.","No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again.":"Noch keine Fahrt im Ziel zum Lernen. Fahre eine auf dieser Strecke oder \u00f6ffne ihre Rangliste und trainiere dann erneut.","Training needs the game's simulation worker \u2014 start a race on this track once, then try again.":"Training braucht den Simulations-Worker des Spiels \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","The simulation worker did not answer \u2014 start a race on this track once, then try again.":"Der Simulations-Worker antwortete nicht \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","Brain store unreachable \u2014 using the copy on this machine.":"KI-Speicher nicht erreichbar \u2014 die Kopie auf diesem Ger\u00e4t wird benutzt.","Brain store save failed: ":"KI-Speicher konnte nicht speichern: ","The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.":"Der KI-Fahrer folgt einer Linie, die aus einer Fahrt im Ziel gelernt wird: die Fahrt wird auf der Physik des Spiels nachgespielt, und das Training stellt ein, wie der Fahrer ihr folgt, indem es ganze Runden im Worker des Spiels f\u00e4hrt. Jede neue Bestzeit wird unten als Wiederholung gespeichert. Training funktioniert in der Desktop-App und auf der Website; starte nach dem \u00d6ffnen des Spiels einmal ein Rennen, damit sein Physik-Worker bereit ist.","AI driver":"KI-Fahrer","Brain released \u2014 the driver pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 der Fahrer hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt er wieder","Brain armed \u2014 start the race on this track and the driver steers your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann steuert der Fahrer dein Auto"});
+function brainIsDriver(b){return !!(b&&3===b.version&&Array.isArray(b.px)&&b.px.length>1&&Array.isArray(b.pz)&&Array.isArray(b.pv))}
+function brainClamp(v,lo,hi){return v<lo?lo:v>hi?hi:v}
+function brainParamClamp(p){const out={};for(const k of BPARAM_NAMES){const lim=BPARAM_BOUNDS[k];let v=Number(p&&p[k]);if(!isFinite(v))v=BPARAM_DEFAULTS[k];out[k]=brainClamp(v,lim[0],lim[1])}return out}
+function brainNormalize(b){if(!brainIsDriver(b))return null;if(b.pz.length<b.px.length||b.pv.length<b.px.length)return null;b.p=brainParamClamp(b.p);b.s=-1===b.s?-1:1;if(!isFinite(b.bestPct))b.bestPct=0;if(!Array.isArray(b.history))b.history=[];return b}
+function brainPerturb(center,dir,sigma){const out={};for(const k of BPARAM_NAMES){const lim=BPARAM_BOUNDS[k],c=Number(center[k])||BPARAM_DEFAULTS[k];out[k]=brainClamp(c+sigma*(lim[1]-lim[0])*(dir[k]||0),lim[0],lim[1])}return out}
+function brainGauss(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
 function brainChip(note){
 let c=document.getElementById("pt-brain");
 if(!c){c=document.createElement("div");c.id="pt-brain";c.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:52px;z-index:2147483646;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:6px;background:rgba(46,17,82,.94);color:#fff;font:13px/1.4 inherit;box-shadow:0 6px 18px rgba(0,0,0,.45);max-width:min(92vw,560px)";document.body.appendChild(c)}
@@ -2451,29 +2467,29 @@ b.addEventListener("click",(e=>{e.preventDefault();brainOff()}));c.appendChild(b
 let brainTimer=0;
 function brainTimerOff(){if(brainTimer){clearInterval(brainTimer);brainTimer=0}}
 // What the worker is pressing right now, asked from the worker itself: key presses are only
-// posted when they change, so a network that holds nothing forever posts nothing at all and the
+// posted when they change, so a driver that holds nothing forever posts nothing at all and the
 // track cannot tell that apart from a race that has not started. Twelve polls of silence (the
-// 250 ms timer, so three seconds) while a car is running is a dead brain, not a slow one: the car
-// goes back to the keyboard, and the network stays armed for the next race.
+// 250 ms timer, so three seconds) while a car is running is a dead driver, not a slow one: the
+// car goes back to the keyboard, and the driver stays armed for the next race.
 function brainLive(){
 const node=document.getElementById("pt-brain-live");if(!node)return;
 try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrainAsk:1})}catch(e){}
 const now=window.__ptBrainNow||null,ack=window.__ptBrainReleased?tr("released"):window.__ptBrainAck===!0?tr("worker: live"):window.__ptBrainAck===!1?tr("worker: no network"):tr("worker: no reply");
 let where=tr("no keys yet");
 if(now){const keys=["up","right","down","left"].filter(((k,i)=>Number(now.keys||0)&(1<<i)));
-where="frame "+now.frame+" \u00b7 "+(now.finished?tr("finished"):keys.length?keys.join("+"):tr("no keys"))}
+where="frame "+now.frame+" \u00b7 "+Math.round(Number(now.prog)||0)+"% \u00b7 "+(now.finished?tr("finished"):keys.length?keys.join("+"):tr("no keys"))}
 node.textContent=ack+" \u00b7 "+where;
 if(now&&!now.finished)window.__ptBrainSilent=now.keys?0:(window.__ptBrainSilent||0)+1;else window.__ptBrainSilent=0;
 if((window.__ptBrainSilent||0)>=12&&!window.__ptBrainReleased)brainRelease();
 }
-// Stop holding the car, but stay armed: the mod re-posts the network on the next race's car, so
+// Stop holding the car, but stay armed: the mod re-posts the driver on the next race's car, so
 // the start after this one is driven again. Pressing Stop in the chip disarms it properly.
 function brainRelease(){
 if(!window.__ptBrainOn||window.__ptBrainReleased)return;
 window.__ptBrainReleased=!0;window.__ptBrainSilent=0;
 try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:null})}catch(e){}
-try{console.warn("[pt brain] the network pressed nothing for three seconds - released the car, still armed for the next race")}catch(e){}
-brainChip(tr("Brain released \u2014 the network pressed nothing, so the car is yours again; it drives again when a new race starts"));
+try{console.warn("[pt brain] the driver pressed nothing for three seconds - released the car, still armed for the next race")}catch(e){}
+brainChip(tr("Brain released \u2014 the driver pressed nothing, so the car is yours again; it drives again when a new race starts"));
 brainLive();
 }
 function brainOff(){
@@ -2483,28 +2499,196 @@ const c=document.getElementById("pt-brain");if(c)c.remove();
 }
 function brainArm(brain){
 window.__ptBrainOn=!0;
-window.__ptBrainPending={in:brain.inputs|0,hid:brain.hidden|0,w:brain.weights};
-// One driver at a time: the worker asks the brain first, but a leftover recording would take
-// over again the moment the brain is stopped.
+window.__ptBrainPending={v:3,px:brain.px,pz:brain.pz,pv:brain.pv,p:brainParamClamp(brain.p),s:-1===brain.s?-1:1};
+// One driver at a time: the worker asks the AI first, but a leftover recording would take
+// over again the moment the AI is stopped.
 try{autoOff()}catch(e){}
 window.__ptBrainAck=null;window.__ptBrainNow=null;window.__ptBrainSilent=0;window.__ptBrainReleased=!1;
 try{if(window.__ptSimWorker&&window.__ptRawPost)window.__ptRawPost.call(window.__ptSimWorker,{ptBrain:window.__ptBrainPending})}catch(e){}
-brainChip(tr("Brain driving")+" \u2014 "+tr("Brain armed \u2014 start the race on this track and the network drives your car"));
+brainChip(tr("Brain driving")+" \u2014 "+tr("Brain armed \u2014 start the race on this track and the driver steers your car"));
 brainTimerOff();brainLive();brainTimer=setInterval(brainLive,250);
 }
-window.__ptBrainReady=function(ok){window.__ptBrainAck=!!ok;if(ok){window.__ptBrainReleased=!1;window.__ptBrainSilent=0}try{console.log("[pt brain] worker has the network:",!!ok)}catch(e){}try{brainLive()}catch(e){}};
+window.__ptBrainReady=function(ok){window.__ptBrainAck=!!ok;if(ok){window.__ptBrainReleased=!1;window.__ptBrainSilent=0}try{console.log("[pt brain] worker has the driver:",!!ok)}catch(e){}try{brainLive()}catch(e){}};
 function brainInfo(meta){
 const b=meta.brain||{},best=meta.bestMs||b.bestMs||0;
-return (meta.runs||b.runs||0)+" "+tr("runs")+" \u00b7 "+(best?tr("best")+" "+fmtTime(best):tr("no finished run yet"))+(b.hidden?" \u00b7 "+b.hidden+" hidden":"");
-}
+let s=(meta.runs||b.runs||0)+" "+tr("runs")+" \u00b7 "+(best?tr("best")+" "+fmtTime(best):tr("no finished run yet"));
+if(brainIsDriver(b))s+=" \u00b7 "+b.px.length+" "+tr("path points");
+return s}
 async function fetchBrain(base,trackId){
 const r=await fetch(base+"/v1/brain?trackId="+encodeURIComponent(trackId),{cache:"no-store"});
 if(!r.ok)throw new Error("http "+r.status);
 const d=await r.json(),b=d&&d.brain;
-if(!b||!Array.isArray(b.weights)||!b.inputs||!b.hidden)throw new Error(tr("no brain stored for this track"));
+if(!b||!Array.isArray(b.px)||b.px.length<2)throw new Error(tr("no brain stored for this track"));
 return d;
 }
-Object.assign(DE,{"Training a network happens in the terminal: python3 tas/polytrack_brain.py --in run.json learns a finished run and saves the network to the brain store, and Drive here then hands your car to it.":"Ein Netz wird im Terminal trainiert: python3 tas/polytrack_brain.py --in run.json lernt eine Fahrt im Ziel und speichert das Netz im KI-Speicher; Fahren hier \u00fcbergibt ihm dann dein Auto.","Load the best run for this track":"Die beste Fahrt dieser Strecke laden","Loading the fastest finished run for this track\u2026":"Die schnellste Fahrt im Ziel wird geladen\u2026"});
+async function pushBrain(base,trackId,brain){
+const res=await fetch(base+"/v1/brain",{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({trackId:trackId,brain:brain,runs:brain.runs||0,bestMs:brain.bestMs||null})});
+if(!res.ok)throw new Error("http "+res.status);
+return res.json().catch((()=>null))}
+function brainCacheGet(id){try{const t=localStorage.getItem(BRAIN_LOCAL+id);return t?JSON.parse(t):null}catch(e){return null}}
+function brainCachePut(id,brain){try{localStorage.setItem(BRAIN_LOCAL+id,JSON.stringify({trackId:id,brain:brain,runs:brain.runs||0,bestMs:brain.bestMs||null,local:1}))}catch(e){}}
+// One whole run of a candidate (or a trace of the seed run) through the worker's fast Verify
+// path. The worker replies with the Verify result, then answers {ptTrainDump:1} with the log
+// the trainer hook collected; the dump also clears the worker's training mode again.
+async function brainSim(worker,trackId,trainMsg,recording,targetFrames){
+const td=await simTrack(trackId),carId=610000+Math.floor(90000*Math.random());
+return new Promise((function(resolve,reject){
+let reply=null;
+const to=setTimeout((function(){cleanup();reject(new Error(tr("The simulation worker did not answer \u2014 start a race on this track once, then try again.")))}),90000);
+function cleanup(){clearTimeout(to);worker.removeEventListener("message",on)}
+function on(ev){const d=ev&&ev.data;if(!d)return;
+if(!reply){if(d.messageType===SIM_VERIFY_RESULT&&d.carId===carId){reply=d;try{worker.postMessage({ptTrainDump:1})}catch(e){cleanup();reject(e)}}return}
+if(d.ptTrainDump){cleanup();resolve({reply:reply,dump:d.ptTrainDump})}}
+worker.addEventListener("message",on);
+try{
+worker.postMessage({ptTrain:trainMsg});
+worker.postMessage({messageType:SIM_VERIFY,mountainVertices:td.mv.vertices,mountainOffset:{x:td.mv.offset.x,y:td.mv.offset.y,z:td.mv.offset.z},trackData:td.save,carId:carId,carRecording:recording,targetFrames:Math.max(2,Math.floor(targetFrames))});
+}catch(e){cleanup();reject(e)}
+}))}
+function brainScore(reply,progress){const frames=Math.max(0,Math.round(Number(reply&&reply.frames)||0));if(reply&&reply.finished)return Math.max(1,frames);const p=Math.max(0,Math.min(1,Number(progress)||0));return 2e6-1e6*p-Math.min(frames,120000)/1000}
+function brainMs(reply){return Math.max(1,Math.round(Number(reply&&reply.frames)||0)-1)}
+function brainRecordingFromCtl(ctl){
+let prev=0;const ev=[];
+for(const row of ctl||[]){if(!Array.isArray(row)||row.length<2)continue;const f=Math.max(0,Math.round(row[0])),bits=row[1]|0,d=bits^prev;
+if(1&d)ev.push({f:f,k:"up",on:!!(1&bits)});
+if(2&d)ev.push({f:f,k:"right",on:!!(2&bits)});
+if(4&d)ev.push({f:f,k:"down",on:!!(4&bits)});
+if(8&d)ev.push({f:f,k:"left",on:!!(8&bits)});
+prev=bits}
+return encodeMoves(ev)}
+// Turns the trace log ([frame, x, z, speed, keys, yaw]) into the stored line and speed profile.
+// The steering sign is read from the run itself: which way the car turned while right was held.
+function brainPathFromTrace(log){
+const px=[],pz=[],pv=[];
+for(const row of log||[]){if(!Array.isArray(row)||row.length<6)continue;const x=Number(row[1]),z=Number(row[2]);if(!isFinite(x)||!isFinite(z))continue;px.push(Math.round(x*100)/100);pz.push(Math.round(z*100)/100);pv.push(Math.max(0,Math.round((Number(row[3])||0)*10)/10))}
+if(px.length<8)throw new Error(tr("That run is too short to learn a line from."));
+let acc=0;
+for(let i=1;i<log.length;i++){const a=log[i-1],b=log[i];if(!Array.isArray(a)||!Array.isArray(b)||b.length<6||a.length<6)continue;let dy=Number(b[5])-Number(a[5]);if(!isFinite(dy))continue;while(dy>Math.PI)dy-=2*Math.PI;while(dy<-Math.PI)dy+=2*Math.PI;const right=!!(a[4]&2),left=!!(a[4]&8);if(right&&!left)acc+=dy;else if(left&&!right)acc-=dy}
+return {px:px,pz:pz,pv:pv,s:acc<0?-1:1}}
+async function brainSeedRun(trackId){
+let rec="",frames=0,template={};
+try{
+const en=await bestRunEntry(trackId);
+if(en){const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(en.id)),r=d&&d[0];
+if(r&&"string"==typeof r.recording&&r.recording){rec=r.recording;frames=Math.max(1,Math.floor(Number(en.frames||r.frames)||1));template={cheatSpeed:en.cheatSpeed||1,cheatGrip:en.cheatGrip||1}}}
+}catch(e){}
+if(!rec){try{for(const it of listRecords()){if(it.id!==trackId||!it.recording||null==it.frames)continue;const f=Math.floor(Number(it.frames)||0);if(f>0&&(!rec||f<frames))rec=it.recording,frames=f}}catch(e){}}
+if(!rec)throw new Error(tr("No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again."));
+return {recording:rec,frames:frames,template:template}}
+async function brainTrainTrace(worker,trackId,recording,frames){
+const cap=Math.max(30000,Math.floor(frames*1.2)+2000);
+const stride=Math.max(5,Math.ceil((frames+1000)/6000));
+const r=await brainSim(worker,trackId,{mode:"trace",stride:stride},recording,cap);
+if(!r.reply.finished)throw new Error(tr("The seed run did not finish in the game's physics \u2014 try another run."));
+const path=brainPathFromTrace(r.dump.log);
+return {path:path,frames:brainMs(r.reply),stride:stride}}
+async function brainTrainDrive(worker,trackId,brain,params,cap,stride,recording){
+const policy={v:3,px:brain.px,pz:brain.pz,pv:brain.pv,p:params,s:-1===brain.s?-1:1};
+return brainSim(worker,trackId,{mode:"drive",policy:policy,stride:stride},recording,cap)}
+async function brainVerifyRun(worker,trackId,recording,frames){
+const target=Math.max(30000,Math.floor((Number(frames)||0)*1.2)+2000);
+const res=await postVerify(trackId,recording,target,undefined,worker);
+if(res&&res.finished&&"number"==typeof res.frames)return Math.max(1,Math.round(res.frames)-1);
+return 0}
+async function brainWatch(brain,rec,frames,setStatus){
+if(!brain||!rec)return setStatus(tr("No AI replay stored yet."),!0);
+setStatus(tr("Loading track\u2026"),!1);
+try{await startReplay({id:brain.trackId,recording:rec,frames:frames||0,slot:activeSlot(),kind:"ai",prefix:"polytrack_v5_prod_"},setStatus)}
+catch(err){setStatus(String((err&&err.message)||err),!0)}}
+// The training loop: keep the driver's path, try perturbed copies of its settings in batches,
+// keep the best copy when it drives further or finishes faster, and store the brain (with the
+// new best run as a replay) after every batch. Runs until the Stop training button is pressed.
+async function brainRun(trackId,token,fresh,ui){
+const workers=await simWorkers();
+if(!workers.length)throw new Error(tr("Training needs the game's simulation worker \u2014 start a race on this track once, then try again."));
+const worker=workers[0],base=brainBase();
+let brain=null;
+if(!fresh){
+let stored=null;
+try{const d=await fetchBrain(base,trackId);stored=d&&d.brain}catch(e){}
+if(!stored){const c=brainCacheGet(trackId);stored=c&&c.brain}
+brain=brainNormalize(stored);
+}
+let frames=0,filler="";
+if(!brain){
+const seed=await brainSeedRun(trackId);
+ui.info&&(ui.info.textContent=tr("Learning the line from a finished run\u2026"));
+const traced=await brainTrainTrace(worker,trackId,seed.recording,seed.frames);
+brain={version:3,kind:"line",trackId:trackId,px:traced.path.px,pz:traced.path.pz,pv:traced.path.pv,p:Object.assign({},BPARAM_DEFAULTS),s:traced.path.s,runs:0,gens:0,bestMs:0,bestPct:0,bestRecording:"",history:[],template:seed.template||{},updated:Math.floor(Date.now()/1000)};
+frames=seed.frames;filler=seed.recording;
+}else{
+frames=Math.max(brain.bestMs||0,1000);
+filler=brain.bestRecording||"";
+if(!filler){try{filler=encodeMoves([])}catch(e){filler=""}}
+if(!filler)throw new Error(tr("That run is too short to learn a line from."));
+}
+let cap=Math.max(30000,Math.round(Math.max(frames,brain.bestMs||0)*1.4));
+const capMax=Math.max(cap,Math.min(400000,cap*4));
+let sigma=0.12,stalled=0;
+const stride=Math.max(1,Math.ceil(cap/12000));
+const publish=function(saved){
+brain.updated=Math.floor(Date.now()/1000);
+brainCachePut(trackId,brain);
+ui.setMeta&&ui.setMeta({trackId:trackId,brain:brain,runs:brain.runs,bestMs:brain.bestMs||null});
+ui.hist&&ui.hist();
+ui.info&&(ui.info.textContent=trackLabel(trackId)+" \u2014 "+brainInfo({brain:brain,runs:brain.runs,bestMs:brain.bestMs}));
+return saved};
+publish();
+for(let gen=0;!token.stop&&!token.abort;gen++){
+const dirs=[];for(let j=0;j<BRAIN_PAIRS;j++){const d={};for(const k of BPARAM_NAMES)d[k]=brainGauss();dirs.push(d)}
+const cands=[{p:Object.assign({},brain.p)}];
+for(const d of dirs){cands.push({p:brainPerturb(brain.p,d,sigma)});cands.push({p:brainPerturb(brain.p,d,-sigma)})}
+const results=new Array(cands.length);let next=0;
+const runOne=async function(w){
+while(!token.abort){
+if(token.stop&&next>0)return;
+const idx=next++;if(idx>=cands.length)return;
+const c=cands[idx];
+try{
+const r=await brainTrainDrive(w,trackId,brain,c.p,cap,stride,filler);
+c.reply=r.reply;c.dump=r.dump;c.score=brainScore(r.reply,r.dump&&r.dump.progress);
+}catch(err){c.error=err;c.score=Infinity;token.abort=err}
+results[idx]=c;
+}
+};
+await Promise.all(workers.map(runOne));
+if(token.abort)throw token.abort;
+const done=results.filter((c=>c&&c.score<Infinity));
+if(!done.length)throw new Error(tr("The simulation worker did not answer \u2014 start a race on this track once, then try again."));
+let best=cands[0];
+for(const c of done)if(c.score<best.score-1e-9)best=c;
+const centerScore=cands[0].score<Infinity?cands[0].score:Infinity;
+const improved=centerScore===Infinity||best.score<centerScore-1e-9;
+if(improved&&best!==cands[0])brain.p=Object.assign({},best.p);
+brain.runs+=done.length;brain.gens=(brain.gens||0)+1;
+const progress=Math.max(0,Math.min(1,Number(best.dump&&best.dump.progress)||0));
+if(progress>(brain.bestPct||0))brain.bestPct=progress;
+let note="";
+if(best.reply&&best.reply.finished){
+const ms=brainMs(best.reply);
+if(!brain.bestMs||ms<brain.bestMs){
+let rec=null;
+try{rec=brainRecordingFromCtl(best.dump&&best.dump.ctl)}catch(e){rec=null}
+if(rec){
+let storedMs=ms;
+try{const vms=await brainVerifyRun(worker,trackId,rec,ms);if(vms>0)storedMs=Math.max(1,Math.min(ms,vms))}catch(e){}
+brain.bestMs=storedMs;brain.bestRecording=rec;
+brain.history.unshift({at:Date.now(),ms:storedMs,pct:Math.round(100*progress),runs:brain.runs,gen:brain.gens,recording:rec});
+if(brain.history.length>BRAIN_HISTORY)brain.history.length=BRAIN_HISTORY;
+note=" \u00b7 "+tr("new best run")+" "+fmtTime(storedMs)};
+}
+}
+if(improved)sigma=Math.min(0.35,sigma*1.05);else sigma=Math.max(0.015,sigma*0.88);
+stalled=(improved||brain.bestMs||progress<0.995)?0:stalled+1;
+if(stalled>=8&&cap<capMax){cap=Math.min(capMax,Math.round(cap*1.5));stalled=0}
+let saved=true;
+try{await pushBrain(base,trackId,brain)}catch(e){saved=false}
+publish(saved);
+const bestText=brain.bestMs?tr("best")+" "+fmtTime(brain.bestMs):tr("best lap")+" "+Math.round(100*(brain.bestPct||0))+"%";
+ui.say&&ui.say(tr("Training")+": "+tr("generation")+" "+brain.gens+" \u00b7 "+brain.runs+" "+tr("runs")+" \u00b7 "+bestText+" \u00b7 "+(improved?tr("improved"):tr("no gain"))+note+(saved?"":" \u00b7 "+tr("Brain store save failed: ")+"offline"),!1);
+}
+publish();
+}
 function buildBrainTab(pane){
 const sel=document.createElement("select");sel.className="pt-num",sel.style.width="100%";
 const tracks=optTrackList();
@@ -2521,31 +2705,78 @@ const refresh=el("button","pt-mini",tr("Refresh")),drive=el("button","pt-mini",t
 refresh.type="button",drive.type="button",stop.type="button";
 drive.disabled=!0,stop.disabled=!window.__ptBrainOn;
 row.appendChild(refresh),row.appendChild(drive),row.appendChild(stop);
-pane.appendChild(info),pane.appendChild(row),pane.appendChild(status);
-pane.appendChild(el("div","pt-hint","Drive hands your car to the trained network: it reads the car every frame and presses the keys, so the run is driven, not edited. After the race, Copy run in the Move editor keeps exactly what it drove. Train it in the terminal with python3 tas/polytrack_brain.py --in run.json, then Refresh here \u2014 or train it here, below."));
+const trainRow=el("div","pt-row"),trainBtn=el("button","pt-mini",tr("Train")),stopTrain=el("button","pt-mini",tr("Stop training"));
+trainBtn.type="button",stopTrain.type="button",stopTrain.disabled=!0;
+if(brainTrain){trainBtn.disabled=!0;stopTrain.disabled=!1}
+trainRow.appendChild(trainBtn),trainRow.appendChild(stopTrain);
+const overRow=el("div","pt-row"),overBtn=el("button","pt-toggle","Off");overBtn.type="button";let startOver=false;
+const syncOver=()=>{overBtn.textContent=tr(startOver?"On":"Off"),overBtn.classList.toggle("on",startOver)};
+overBtn.addEventListener("click",(ev=>{ev.preventDefault();startOver=!startOver;syncOver()}));
+overRow.appendChild(el("span","pt-label",tr("Train from the seed run again"))),overRow.appendChild(overBtn);
+pane.appendChild(info),pane.appendChild(row),pane.appendChild(trainRow),pane.appendChild(overRow),pane.appendChild(status);
+pane.appendChild(el("div","pt-hint",tr("The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.")));
+const histHead=el("div","pt-row");histHead.appendChild(el("span","pt-label",tr("Progress")));pane.appendChild(histHead);
+const hist=el("div","pt-list");pane.appendChild(hist);
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
+const paintHist=b=>{
+hist.textContent="";
+const list=b&&Array.isArray(b.history)?b.history:[];
+if(!list.length){hist.appendChild(el("div","pt-empty",tr("No AI replay stored yet.")));return}
+for(const h of list){
+const r=el("div","pt-replay"),top=el("div","pt-rtop");
+top.appendChild(el("span","pt-rname",h.ms?fmtTime(h.ms):(Math.round(Number(h.pct)||0)+"%")));
+const play=el("button","pt-play","\u25b6");play.type="button";play.title=tr("Replay the AI's best run");
+play.addEventListener("click",(ev=>{ev.preventDefault();ev.stopPropagation();brainWatch(b,h.recording,h.frames||h.ms,say)}));
+top.appendChild(play);r.appendChild(top);
+const when=h.at?new Date(h.at).toLocaleString():"";
+r.appendChild(el("div","pt-rmeta",(h.gen?tr("generation")+" "+h.gen+" \u00b7 ":"")+(h.runs||0)+" "+tr("runs")+" \u00b7 "+(h.ms?fmtTime(h.ms):Math.round(Number(h.pct)||0)+"%")+(when?" \u00b7 "+when:"")));
+hist.appendChild(r)}};
 let meta=null;
 const paint=async()=>{
 const id=sel.value||curTrack.id;
-drive.disabled=!0;meta=null;
-if(!id){info.textContent=tr("Open the track you want to drive first.");say("",!1);return}
+if(!brainTrain)drive.disabled=!0;
+meta=null;
+if(!id){info.textContent=tr("Open the track you want to drive first.");say("",!1);paintHist(null);return}
 info.textContent=tr("Fetching the brain\u2026");say("",!1);
-try{meta=await fetchBrain(brainBase(),id);info.textContent=trackLabel(id)+" \u2014 "+brainInfo(meta);drive.disabled=false}
-catch(err){info.textContent=trackLabel(id);say((err&&err.message)||String(err),!0)}};
+try{
+const d=await fetchBrain(brainBase(),id);
+d.brain=brainNormalize(d.brain)||d.brain;
+try{localStorage.setItem(BRAIN_LOCAL+id,JSON.stringify(d))}catch(e){}
+meta=d;info.textContent=trackLabel(id)+" \u2014 "+brainInfo(d);
+drive.disabled=!brainIsDriver(d.brain);paintHist(d.brain);
+}catch(err){
+const c=brainCacheGet(id);
+if(c&&brainIsDriver(c.brain)){c.brain=brainNormalize(c.brain);meta=c;info.textContent=trackLabel(id)+" \u2014 "+brainInfo(c)+" \u00b7 "+tr("local copy");drive.disabled=!brainIsDriver(c.brain);paintHist(c.brain);say(tr("Brain store unreachable \u2014 using the copy on this machine."),!1)}
+else{info.textContent=trackLabel(id);say((err&&err.message)||String(err),!0);paintHist(null)}
+}};
 refresh.addEventListener("click",(ev=>{ev.preventDefault();paint()}));
 sel.addEventListener("change",(ev=>{ev.preventDefault();paint()}));
 drive.addEventListener("click",(ev=>{ev.preventDefault();
-if(!meta||!meta.brain)return;
+if(!meta||!brainIsDriver(meta.brain)){say(tr("The stored driver is from an older version \u2014 press Train to build the new one."),!0);return}
 const b=meta.brain,trained=+((b.template&&b.template.cheatSpeed)||1),now=+(cheatState().speed||1);
 if(b.trackId&&curTrack.id&&b.trackId!==curTrack.id){say(tr("This brain belongs to another track."),!0);return}
 if(Math.abs(trained-now)>0.001){say(tr("The brain was trained at a different car speed \u2014 set Cheats to that speed first."),!0);return}
 brainArm(b);stop.disabled=!1;say("",!1)}));
 stop.addEventListener("click",(ev=>{ev.preventDefault();brainOff();stop.disabled=!0}));
-// What this tab can produce: the fastest finished run the track's board holds, opened in the
-// Move editor, where Simulate and Submit work on it. Training a network happens in the terminal.
+const startTrain=ev=>{
+ev.preventDefault();
+if(brainTrain)return;
+const id=sel.value||curTrack.id;
+if(!id){say(tr("Open the track you want to drive first."),!0);return}
+try{brainOff();stop.disabled=!0}catch(e){}
+const token={stop:!1,abort:null};
+brainTrain=token;trainBtn.disabled=!0;stopTrain.disabled=!1;drive.disabled=!0;trainBtn.textContent=tr("Train");
+const ui={say:say,info:info,hist:()=>{if(meta&&meta.brain)paintHist(meta.brain)},setMeta:m=>{meta=m}};
+brainRun(id,token,startOver,ui)
+.catch((err=>{say("Training: "+String((err&&err.message)||err),!0)}))
+.finally((()=>{if(brainTrain===token)brainTrain=null;trainBtn.disabled=!1;stopTrain.disabled=!0;trainBtn.textContent=tr("Train");drive.disabled=!meta||!brainIsDriver(meta.brain)}))
+};
+trainBtn.addEventListener("click",startTrain);
+stopTrain.addEventListener("click",(ev=>{ev.preventDefault();if(!brainTrain)return;brainTrain.stop=!0;stopTrain.disabled=!0;trainBtn.textContent=tr("Stopping\u2026")}));
+// What this tab can also produce: the fastest finished run the track's board holds, opened in
+// the Move editor, where Simulate and Submit work on it.
 const bestRun=el("button","pt-wide pt-secondary",tr("Load the best run for this track"));
 bestRun.type="button";pane.appendChild(bestRun);
-pane.appendChild(el("div","pt-hint",tr("Training a network happens in the terminal: python3 tas/polytrack_brain.py --in run.json learns a finished run and saves the network to the brain store, and Drive here then hands your car to it.")));
 bestRun.addEventListener("click",(ev=>{ev.preventDefault();
 const id=sel.value||curTrack.id;
 if(!id)return say(tr("Open the track you want to drive first."),!0);

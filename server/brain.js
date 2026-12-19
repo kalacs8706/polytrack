@@ -1,13 +1,14 @@
-// PolyTrack brain store: one trained driver network per track.
+// PolyTrack brain store: one trained AI driver per track.
 //
 //   GET  /v1/brain?trackId=<id>  -> { trackId, brain, runs, bestMs, updatedAt } | null
 //   GET  /v1/brain               -> { tracks: [ { trackId, runs, bestMs, updatedAt } ] }
 //   PUT  /v1/brain               -> { ok: true }   body: { trackId, brain, runs, bestMs }
 //   DELETE /v1/brain?trackId=<id> -> { ok: true, deleted }   (removes one track's brain)
 //
-// `brain` is the JSON tas/polytrack_brain.py writes (weights and the best run it drove), so the
-// next session continues from it instead of starting over. A D1 row per track; the worker also
-// creates its table on first use, which keeps a fresh deployment self-contained.
+// `brain` is the driver JSON the in-game trainer writes (its line, settings, and the best runs
+// it drove), so the next session continues from it instead of starting over. A D1 row per
+// track; the worker also creates its table on first use, which keeps a fresh deployment
+// self-contained.
 //
 // Writes are open by default so the tool works out of the box. Set the BRAIN_KEY secret to
 // require a matching x-brain-key header on PUT (and on GET, so a private brain stays private).
@@ -19,7 +20,8 @@ const CORS = {
   "access-control-max-age": "86400",
 };
 
-const MAX_BRAIN = 512 * 1024;
+// A driver with its line, settings and up to ten stored replays fits well inside this.
+const MAX_BRAIN = 1024 * 1024;
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS brains (
   track_id TEXT PRIMARY KEY,
@@ -112,8 +114,11 @@ export default {
         const trackId = cleanTrack(data.trackId);
         if (!trackId) return json({ error: "missing trackId" }, 400);
         const brain = data.brain;
-        if (!brain || typeof brain !== "object" || !Array.isArray(brain.weights)) {
-          return json({ error: "brain must be an object with weights" }, 400);
+        const oldBrain = brain && typeof brain.weights === "object";
+        const newBrain = brain && typeof brain === "object" &&
+          (brain.version >= 3 || Array.isArray(brain.px));
+        if (!brain || typeof brain !== "object" || (!oldBrain && !newBrain)) {
+          return json({ error: "brain must be an object with weights or a driver line" }, 400);
         }
         const text = JSON.stringify(brain);
         if (text.length > MAX_BRAIN) return json({ error: "brain is too large" }, 413);

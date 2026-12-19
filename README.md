@@ -5,8 +5,8 @@ talks to, a browser extension that runs it on the official game page, and toolin
 drive the car.
 
 `mod5.js` is the whole overlay — camera, replays, ghost cars, HUD, graphics, cheat settings and
-slow motion, leaderboard tools, a move editor, an input optimizer and a trained "brain" that
-drives the car.
+slow motion, leaderboard tools, a move editor, an input optimizer and an AI driver that learns a
+racing line and can be trained in the game.
 It is injected into the game's own bundle, so it runs against the real physics, the real race
 clock and the real leaderboard code rather than reimplementing them.
 
@@ -19,8 +19,8 @@ clock and the real leaderboard code rather than reimplementing them.
 | `polytrack-lite/` | Smaller variant: video settings and admin only, packaged for its own repo. |
 | `extension/` | Chrome extension (MV3) that loads the mod on `app-polytrack.kodub.com`. `extension/src/mod.js` is generated — see below. |
 | `server/` | Workers: `index.js` is the `v6` API (accounts, leaderboard, recordings, multiplayer relay) and the `/pt-official` passthrough to PolyTrack's own board, `brain.js` is the brain store. |
-| `tools/ptphysics/` | Headless physics host that drives the game's own simulation worker from Node, plus the patchers that put the brain hook into it. |
-| `tas/` | The driver trainer (`polytrack_brain.py`), a Colab notebook that runs it with Google Drive persistence, and its captured pack/run files (not committed). |
+| `tools/ptphysics/` | The AI driver (`brain.mjs`), a headless physics host that drives the game's own simulation worker from Node, the worker patcher, and the driver test. |
+| `tas/` | The TAS optimizer (`polytrack_tas.py`) and its captured pack/run files (not committed). |
 | Build scripts | `build_extension.cjs`, `rebuild_polymod.cjs`, `build_brain.cjs`, `build_lite.cjs`, `patch_web_api.cjs`, `patch_speed.py`. |
 
 ## The leaderboard switch
@@ -85,8 +85,8 @@ the self-hosted API. A build that names no way in keeps the switch out of the pa
   slows the car, ghost cars and rivals together. The worker also reports when a real run was
   driven below 1×, so the submission hook adds the +1 ms margin to that run's time before it is
   sent. The result is what `web/` serves.
-- `node build_brain.cjs` — refreshes the brain hook in `web/simulation_worker.bundle.js` in
-  place, for when only that part changed. Idempotent.
+- `node build_brain.cjs` — refreshes the AI driver hook in `web/simulation_worker.bundle.js` in
+  place, for when only that part changed. It replaces an older driver block and is idempotent.
 - `node patch_web_api.cjs [api-base]` — points an extracted web build at a self-hosted API and
   wires the multiplayer relay shim (`mod_mp.js`). It also stamps the `__ptOfficialBase` tag, so
   the Public board is read through that API's `/pt-official` passthrough.
@@ -134,26 +134,32 @@ desktop app serves the build from a fixed port (47547) so the page origin, and w
 data, is the same on every launch; the Android WebView is pinned to `https://localhost` for the
 same reason.
 
-## Training a brain
+## Training the AI driver
 
-The brain learns from one run you drove: clone that run's inputs, then keep driving and keep
-whatever gets further round the track or finishes faster. It needs two files that are not in the
-repo, both captured from your own game — `tas/pack.json` (the physics pack) and `tas/run.json`
-(a finished lap).
+The **Brain** tab trains the driver in the game itself — in the desktop app, the website or the
+Android app — with no terminal, Node or Python on the machine. The driver is a line follower:
+it learns a racing line and speed profile from a finished run, then steers toward a point ahead
+on that line and holds the speed the run had there. Five controller settings (look-ahead,
+speed factor, steering deadband, braking margin, steering hold) are tuned by a small evolution
+search. Every candidate drives a whole lap in the game's own physics worker through its fast
+Verify path, so every measurement is frame-exact.
 
-```sh
-python3 tas/polytrack_brain.py --in tas/run.json --fresh --generations 50
-```
+1. Open the game, start any race once so its physics worker exists, and open the **Brain** tab.
+2. Pick the track and press **Train**. With no stored driver, it takes the fastest finished run
+   on the selected board for that track (or the best saved replay on this machine), replays it
+   once to learn the line, then starts tuning. `Train from the seed run again` rebuilds the line
+   from the current seed run instead of continuing the stored driver.
+3. Training runs until **Stop training** is pressed, and stores the driver after every batch.
+4. **Drive** hands your car to the stored driver. The chip at the bottom shows its frame, its
+   progress along the line and the keys it is pressing; `Stop` disarms it.
 
-It saves `tas/brain.json` after every generation and pushes it to the brain store, so an
-interrupt is cheap; the in-game **Brain** tab pulls it back and drives with it. Without Node on
-your machine, `tas/train_brain_colab.ipynb` runs the same trainer in Colab and keeps everything
-in `MyDrive/polytrack`.
+Every finished run faster than the previous best is saved as a replay with the driver, in the
+brain store (`server/brain.js`, `GET/PUT /v1/brain`) and in a copy on this machine. The
+**Progress** list shows each one with its time, generation and run count; the ▶ button replays
+it on its track in the game. The **Brain** tab also loads the fastest finished run the track's
+board holds into the Move editor (`Load the best run for this track`), where Simulate and Submit
+time it with the game's own physics.
 
-The **Brain** tab drives with a stored brain (`Drive`) and loads the fastest finished run the
-track's board holds into the Move editor (`Load the best run for this track`), where Simulate and
-Submit time it with the game's own physics.
-
-Training stays in the terminal (or Colab): a browser tab cannot check a network over a whole lap
-fast enough to be useful, and the page trainer that was tried here never finished a lap, so it
-was removed.
+The worker side is `tools/ptphysics/brain.mjs` inlined by `tools/ptphysics/patch_brain.cjs`
+(`node build_brain.cjs` refreshes `web/`, and `rebuild_polymod.cjs` applies it on a full
+rebuild). `node tools/ptphysics/driver-test.mjs` checks the driver on a small synthetic car.

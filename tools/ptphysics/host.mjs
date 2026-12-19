@@ -36,7 +36,7 @@ import path from "node:path";
 import vm from "node:vm";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { FEATURE_COUNT, parseCarState, featuresOf, policyForward } from "./brain.mjs";
+import { DRIVER_VERSION, PARAM_NAMES, parseCarState, driverControls, yawOf } from "./brain.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = process.env.PT_ROOT ? path.resolve(process.env.PT_ROOT) : path.resolve(here, "../..");
@@ -366,6 +366,8 @@ function driveRun(entry, opts) {
   let lap = 0;
   const states = [];
   const controls = [];
+  const trace = [];
+  const mem = {};
   let stall = 0;
   let bits = 0;
   let done = false;
@@ -412,8 +414,7 @@ function driveRun(entry, opts) {
         if (stall > 1500) { done = true; stuck = true; break; }
       }
       if (policy) {
-        const want = policyForward(
-          policy, featuresOf(state, states.length > 1 ? states[states.length - 2] : null, bits));
+        const want = driverControls(policy, state, mem);
         if (want !== bits) {
           bits = want;
           send({
@@ -426,6 +427,10 @@ function driveRun(entry, opts) {
             reset: false,
           });
         }
+      }
+      if (opts.samples && states.length % Math.max(1, stride) === 0) {
+        trace.push([state.frame, Math.round(state.x * 100) / 100, Math.round(state.z * 100) / 100,
+                    Math.round(state.speed * 10) / 10, bits, Math.round(yawOf(state) * 10000) / 10000]);
       }
     }
     send({ messageType: 4, carId });
@@ -444,18 +449,6 @@ function driveRun(entry, opts) {
     }
   }
 
-  const samples = [];
-  if (opts.samples) {
-    let at = 0, active = 0, prev = null;
-    for (let i = 0; i < states.length; i++) {
-      const state = states[i];
-      while (at < controls.length && controls[at][0] <= state.frame) active = controls[at++][1];
-      if (state.finished) break;
-      if (i % stride === 0) samples.push(featuresOf(state, prev, active).concat([active]));
-      prev = state;
-    }
-  }
-
   return {
     frames: last ? last.frame + 1 : 0,
     finished: !!(last && last.finished),
@@ -465,13 +458,15 @@ function driveRun(entry, opts) {
     ticks: states.length,
     // Only when the caller supplied a gate ring: otherwise the trainer scores by checkpoints.
     ...(lapOf ? { progress: last ? Math.max(lap, lapOf(last.x, last.z, last.cp)) : lap } : {}),
-    samples,
+    // Where the driver was on its own path at the end of the run (0..1).
+    ...(policy && mem.prog !== undefined ? { driverProgress: mem.prog } : {}),
+    trace,
   };
 }
 
 async function handle(msg) {
   if (msg.cmd === "info") {
-    return { ok: true, speed, tracks: [...tracks.keys()], worldReady, features: FEATURE_COUNT };
+    return { ok: true, speed, tracks: [...tracks.keys()], worldReady, driver: DRIVER_VERSION, params: PARAM_NAMES.length };
   }
   if (msg.cmd === "pack") {
     if (!(await wasmReady())) throw new Error("physics wasm did not compile");
@@ -534,11 +529,13 @@ async function handle(msg) {
     }
     const entry = tracks.get(msg.trackId) || (msg.trackSave ? { save: msg.trackSave } : null);
     if (!entry) throw new Error("unknown track " + msg.trackId);
-    if (msg.cmd === "drive" && !msg.policy) throw new Error("drive needs a policy");
+    const policy = msg.policy || (msg.path ? { px: msg.path.px, pz: msg.path.pz, pv: msg.path.pv,
+      p: msg.path.p, s: msg.path.s } : null);
+    if (msg.cmd === "drive" && !policy) throw new Error("drive needs a policy");
     if (msg.cmd === "trace" && !msg.recording) throw new Error("trace needs a recording");
     const result = driveRun(entry, {
       cap: msg.cap,
-      policy: msg.policy,
+      policy,
       stride: msg.stride,
       gates: msg.gates,
       recording: msg.recording,
