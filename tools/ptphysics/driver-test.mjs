@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   DRIVER_VERSION, PARAM_NAMES, defaultParams, clampParams, driverControls, nearestIndex,
-  parseCarState, yawOf, wrapAngle, headingOf,
+  parseCarState, yawOf, wrapAngle, headingOf, seedSteerAt,
 } from "./brain.mjs";
 
 // A circle of radius 20, sampled every 5 frames at ~0.35 units per frame.
@@ -42,7 +42,7 @@ function drive(policy, sign, frames = 12000) {
   return { lap: false, frames, prog: mem.prog || 0, bits };
 }
 
-assert.equal(DRIVER_VERSION, 3);
+assert.equal(DRIVER_VERSION, 4);
 assert.deepEqual(PARAM_NAMES, ["look", "speed", "dead", "brake", "hold"]);
 assert.deepEqual(Object.keys(defaultParams()).sort(), [...PARAM_NAMES].sort());
 assert.deepEqual(clampParams({ look: 9999, speed: -1, dead: "x" }).look, 120);
@@ -67,9 +67,24 @@ for (const sign of [1, -1]) {
   assert.ok(run.lap, "driver should follow the circle with sign " + sign + " (got " + Math.round(run.prog * 100) + "%)");
 }
 
+// The demonstration's own steering keys drive the lap as well: on this circle the seed always
+// turns toward bigger yaw, which is the right key when s = +1 and the left key when s = -1.
+assert.equal(seedSteerAt({ pk: [2], s: 1 }, 0), 1);
+assert.equal(seedSteerAt({ pk: [8], s: 1 }, 0), -1);
+assert.equal(seedSteerAt({ pk: [2], s: -1 }, 0), -1);
+assert.equal(seedSteerAt({ pk: [8], s: -1 }, 0), 1);
+assert.equal(seedSteerAt({ pk: [1], s: 1 }, 0), 0);
+assert.equal(seedSteerAt({}, 0), 0);
+for (const sign of [1, -1]) {
+  const pk = new Array(N).fill(sign > 0 ? 2 : 8);
+  const demo = { px, pz, pv, pk, p: clampParams({ ...defaultParams(), speed: 0.8 }), s: sign };
+  const run = drive(demo, sign);
+  assert.ok(run.lap, "demo steering should follow the circle with sign " + sign + " (got " + Math.round(run.prog * 100) + "%)");
+}
+
 // A too-fast setting makes the kinematic car miss the circle, and the trainer's score prefers
 // a finished run over any unfinished one: this is the property the search relies on.
 const fast = drive({ px, pz, pv, p: clampParams({ ...defaultParams(), speed: 1.4, look: 4 }), s: 1 }, 1, 4000);
 assert.ok(fast.prog >= 0 && fast.prog <= 1);
 
-console.log("driver tests passed: circle lap on both steering signs, params clamp, yaw/state helpers");
+console.log("driver tests passed: circle lap on both steering signs (follow and demo steering), params clamp, yaw/state helpers");

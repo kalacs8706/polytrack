@@ -530,7 +530,7 @@ async function handle(msg) {
     const entry = tracks.get(msg.trackId) || (msg.trackSave ? { save: msg.trackSave } : null);
     if (!entry) throw new Error("unknown track " + msg.trackId);
     const policy = msg.policy || (msg.path ? { px: msg.path.px, pz: msg.path.pz, pv: msg.path.pv,
-      p: msg.path.p, s: msg.path.s } : null);
+      pk: msg.path.pk || [], p: msg.path.p, s: msg.path.s } : null);
     if (msg.cmd === "drive" && !policy) throw new Error("drive needs a policy");
     if (msg.cmd === "trace" && !msg.recording) throw new Error("trace needs a recording");
     const result = driveRun(entry, {

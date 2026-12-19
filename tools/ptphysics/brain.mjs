@@ -7,23 +7,26 @@
 //
 // What the driver is
 // ------------------
-// Driver v3 ("line driver") replaces the old small neural network. It learns a racing line
+// Driver v4 ("line driver") replaces the old small neural network. It learns a racing line
 // from a run you already have: the run is replayed through the game's own physics and its
-// positions and speed are stored as a path. While driving, every frame it finds where the car
-// is on that path, looks ahead along it, steers toward the look-ahead point and holds the speed
-// the run had there, scaled by a learned speed factor. Five controller settings (look-ahead,
-// speed, steering deadband, braking margin, steering hold) are tuned by the in-page trainer.
+// positions, speed and steering keys are stored as a path. While driving, every frame it finds
+// where the car is on that path, looks ahead along it and holds the speed the run had there,
+// scaled by a learned speed factor. Steering follows the demonstration's own right/left keys
+// while the car is on the line (pk, the keys the seed run pressed at each path point) and turns
+// toward the look-ahead point as soon as the car drifts off it. Five controller settings
+// (look-ahead, speed, steering deadband, braking margin, steering hold) are tuned by the
+// in-page trainer.
 //
-// The path and settings are the whole "brain" (see the Brain tab). Sizes are plain JSON
-// numbers, so a brain saved by the trainer drives in the worker unchanged.
+// The path, the demonstration keys and the settings are the whole "brain" (see the Brain tab).
+// Sizes are plain JSON numbers, so a brain saved by the trainer drives in the worker unchanged.
 //
 // Keep it dependency-free and classic-script safe: no imports, no top-level names that could
 // clash with the worker's own code (the inlined copy sits inside its own function scope).
 
-export const DRIVER_VERSION = 3;
+export const DRIVER_VERSION = 4;
 
 export const PARAM_NAMES = ["look", "speed", "dead", "brake", "hold"];
-export const DEFAULT_PARAMS = { look: 25, speed: 0.85, dead: 0.06, brake: 0.08, hold: 0.4 };
+export const DEFAULT_PARAMS = { look: 25, speed: 1, dead: 0.06, brake: 0.08, hold: 0.4 };
 // [low, high] for each setting. The trainer keeps every candidate inside these limits.
 export const PARAM_LIMITS = {
   look: [4, 120],
@@ -133,6 +136,19 @@ export function nearestIndex(policy, x, z, from, window) {
   return bi;
 }
 
+// The steering the seed run pressed at path point i, as a yaw direction: +1 means "yaw up",
+// -1 means "yaw down", 0 means the seed did not steer there. The key bits are the same bitmask
+// driverControls returns (2 right, 8 left); `s` says which way the right key turns the car.
+export function seedSteerAt(policy, i) {
+  const pk = policy && policy.pk;
+  if (!pk || !pk.length) return 0;
+  const bits = (i < 0 ? 0 : i >= pk.length ? pk[pk.length - 1] : pk[i]) | 0;
+  const sgn = policy.s === -1 ? -1 : 1;
+  if (bits & 2) return sgn;
+  if (bits & 8) return -sgn;
+  return 0;
+}
+
 // One frame of driving. Returns the keys as a bitmask: 1 up, 2 right, 4 down, 8 left.
 // `mem` is the driver's per-car memory: {i: path index, st: steering state, prog: lap share}.
 export function driverControls(policy, state, mem) {
@@ -159,7 +175,9 @@ export function driverControls(policy, state, mem) {
   // out from the seed run, so the driver does not depend on the game's steering sign.
   const sgn = policy.s === -1 ? -1 : 1;
   // turn > 0 means the car has to turn toward a larger yaw angle. sgn says which key does that,
-  // so the steering decision stays the same whatever the game's steering sign is.
+  // so the steering decision stays the same whatever the game's steering sign is. On the line
+  // (heading error inside the deadband) the seed run's own steering is pressed; off the line
+  // the driver steers back toward the look-ahead point until the error crosses the hold band.
   const turn = err;
   let st = mem.st || 0;
   if (st > 0 && turn < dead * hold) st = 0;
@@ -167,6 +185,7 @@ export function driverControls(policy, state, mem) {
   if (st === 0) {
     if (turn > dead) st = 1;
     else if (turn < -dead) st = -1;
+    else st = seedSteerAt(policy, i);
   }
   mem.st = st;
   const steer = st * sgn;

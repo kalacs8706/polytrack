@@ -24,7 +24,8 @@ const UCTL =
   "{up:t.userControls.up,right:t.userControls.right,down:t.userControls.down,left:t.userControls.left,reset:t.userControls.reset}";
 const AUTOPILOT = "((self.__ptAutoCtl&&self.__ptAutoCtl(t.frames))||" + UCTL + ")";
 
-// Version 4 of the inlined block. Older blocks (the neural brain 1/2, driver 3) are replaced.
+// Version 5 of the inlined block. Older blocks (the neural brain 1/2, the older line drivers)
+// are replaced.
 const BLOCK_START = ";(function(){var g=self;if(g.__ptBrainSetup";
 // The worker's Verify loop asks the trainer for each frame's keys. Version 4 also passes the
 // current cheat grip, so a run recorded with grip reproduces in Verify the way it drives.
@@ -34,7 +35,7 @@ const STEP_NEW = "n(h,(self.__ptTrainStep?self.__ptTrainStep(h,a.getControls(h.f
 
 function driverIife() {
   return [
-    ";(function(){var g=self;if(g.__ptBrainSetup===4)return;g.__ptBrainSetup=4;",
+    ";(function(){var g=self;if(g.__ptBrainSetup===5)return;g.__ptBrainSetup=5;",
     SOURCE,
     "\nvar brain=null,mem={};g.__ptStates=g.__ptStates||{};",
     // The 227-byte state is written by the step that just ran, so this stores the car's own
@@ -114,7 +115,7 @@ function stripOldMessageHooks(w, report) {
 
 function patchWorker(w) {
   const report = [];
-  const already = w.includes("g.__ptBrainSetup===4") && w.includes("postMessage({ptTrainDump:_d})") &&
+  const already = w.includes("g.__ptBrainSetup===5") && w.includes("postMessage({ptTrainDump:_d})") &&
     w.includes("self.__ptTrainMode=null") && w.includes(STEP_NEW);
   if (already) {
     report.push("driver hook already present");
@@ -183,7 +184,7 @@ function patchWorker(w) {
 
   // 5. The driver itself, at the top of the worker.
   w = driverIife() + w;
-  report.push("driver v4 inlined");
+  report.push("driver v5 inlined");
   return { text: w, report: report.join(", ") };
 }
 
