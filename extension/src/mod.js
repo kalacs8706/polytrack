@@ -2447,7 +2447,7 @@ const BPARAM_DEFAULTS={look:25,speed:0.85,dead:0.06,brake:0.08,hold:0.4};
 const BRAIN_PAIRS=5,BRAIN_HISTORY=10,BRAIN_LOCAL="ptBrainLocal_";
 window.__ptBrainOn=!1;window.__ptBrainPending=null;
 let brainTrain=null;
-Object.assign(DE,{"Train":"Trainieren","Stop training":"Training stoppen","Stopping\u2026":"Stoppt\u2026","Training":"Training","generation":"Generation","improved":"verbessert","no gain":"kein Gewinn","new best run":"neue Bestzeit","best lap":"beste Runde","path points":"Pfadpunkte","local copy":"lokale Kopie","Progress":"Fortschritt","No AI replay stored yet.":"Noch keine KI-Wiederholung gespeichert.","Replay the AI's best run":"Die beste Fahrt der KI wiedergeben","Load the best run for this track":"Die beste Fahrt dieser Strecke laden","Loading the fastest finished run for this track\u2026":"Die schnellste Fahrt im Ziel wird geladen\u2026","Train from the seed run again":"Neu aus der Startfahrt lernen","Learning the line from a finished run\u2026":"Die Linie wird aus einer Fahrt im Ziel gelernt\u2026","The stored driver is from an older version \u2014 press Train to build the new one.":"Der gespeicherte KI-Fahrer ist von einer \u00e4lteren Version \u2014 dr\u00fccke Trainieren, um einen neuen zu bauen.","That run is too short to learn a line from.":"Diese Fahrt ist zu kurz, um eine Linie daraus zu lernen.","The seed run did not finish in the game's physics \u2014 try another run.":"Die Startfahrt erreichte im Ziel die Physik des Spiels nicht \u2014 versuche eine andere Fahrt.","No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again.":"Noch keine Fahrt im Ziel zum Lernen. Fahre eine auf dieser Strecke oder \u00f6ffne ihre Rangliste und trainiere dann erneut.","Training needs the game's simulation worker \u2014 start a race on this track once, then try again.":"Training braucht den Simulations-Worker des Spiels \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","The simulation worker did not answer \u2014 start a race on this track once, then try again.":"Der Simulations-Worker antwortete nicht \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","Brain store unreachable \u2014 using the copy on this machine.":"KI-Speicher nicht erreichbar \u2014 die Kopie auf diesem Ger\u00e4t wird benutzt.","Brain store save failed: ":"KI-Speicher konnte nicht speichern: ","The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.":"Der KI-Fahrer folgt einer Linie, die aus einer Fahrt im Ziel gelernt wird: die Fahrt wird auf der Physik des Spiels nachgespielt, und das Training stellt ein, wie der Fahrer ihr folgt, indem es ganze Runden im Worker des Spiels f\u00e4hrt. Jede neue Bestzeit wird unten als Wiederholung gespeichert. Training funktioniert in der Desktop-App und auf der Website; starte nach dem \u00d6ffnen des Spiels einmal ein Rennen, damit sein Physik-Worker bereit ist.","AI driver":"KI-Fahrer","Brain released \u2014 the driver pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 der Fahrer hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt er wieder","Brain armed \u2014 start the race on this track and the driver steers your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann steuert der Fahrer dein Auto"});
+Object.assign(DE,{"Train":"Trainieren","Stop training":"Training stoppen","Stopping\u2026":"Stoppt\u2026","Training":"Training","generation":"Generation","improved":"verbessert","no gain":"kein Gewinn","new best run":"neue Bestzeit","best lap":"beste Runde","path points":"Pfadpunkte","local copy":"lokale Kopie","Progress":"Fortschritt","No AI replay stored yet.":"Noch keine KI-Wiederholung gespeichert.","Replay the AI's best run":"Die beste Fahrt der KI wiedergeben","Load the best run for this track":"Die beste Fahrt dieser Strecke laden","Loading the fastest finished run for this track\u2026":"Die schnellste Fahrt im Ziel wird geladen\u2026","Train from the seed run again":"Neu aus der Startfahrt lernen","Learning the line from a finished run\u2026":"Die Linie wird aus einer Fahrt im Ziel gelernt\u2026","The stored driver is from an older version \u2014 press Train to build the new one.":"Der gespeicherte KI-Fahrer ist von einer \u00e4lteren Version \u2014 dr\u00fccke Trainieren, um einen neuen zu bauen.","That run is too short to learn a line from.":"Diese Fahrt ist zu kurz, um eine Linie daraus zu lernen.","No finished run reproduces with the current car speed and grip \u2014 set Cheats to a board run's speed and grip, or drive a finished run yourself, then train again.":"Keine Fahrt im Ziel l\u00e4sst sich mit der aktuellen Autogeschwindigkeit und dem aktuellen Grip nachfahren \u2014 stelle die Cheats auf Tempo und Grip einer Ranglisten-Fahrt ein oder fahre selbst eine Fahrt bis ins Ziel, dann trainiere erneut.","Trying seed run ":"Startfahrt wird versucht: ","The brain was trained at a different car grip \u2014 set Cheats to that grip first.":"Der KI-Fahrer wurde mit anderem Grip trainiert \u2014 stelle die Cheats zuerst auf diesen Grip ein.","No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again.":"Noch keine Fahrt im Ziel zum Lernen. Fahre eine auf dieser Strecke oder \u00f6ffne ihre Rangliste und trainiere dann erneut.","Training needs the game's simulation worker \u2014 start a race on this track once, then try again.":"Training braucht den Simulations-Worker des Spiels \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","The simulation worker did not answer \u2014 start a race on this track once, then try again.":"Der Simulations-Worker antwortete nicht \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","Brain store unreachable \u2014 using the copy on this machine.":"KI-Speicher nicht erreichbar \u2014 die Kopie auf diesem Ger\u00e4t wird benutzt.","Brain store save failed: ":"KI-Speicher konnte nicht speichern: ","The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.":"Der KI-Fahrer folgt einer Linie, die aus einer Fahrt im Ziel gelernt wird: die Fahrt wird auf der Physik des Spiels nachgespielt, und das Training stellt ein, wie der Fahrer ihr folgt, indem es ganze Runden im Worker des Spiels f\u00e4hrt. Jede neue Bestzeit wird unten als Wiederholung gespeichert. Training funktioniert in der Desktop-App und auf der Website; starte nach dem \u00d6ffnen des Spiels einmal ein Rennen, damit sein Physik-Worker bereit ist.","AI driver":"KI-Fahrer","Brain released \u2014 the driver pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 der Fahrer hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt er wieder","Brain armed \u2014 start the race on this track and the driver steers your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann steuert der Fahrer dein Auto"});
 function brainIsDriver(b){return !!(b&&3===b.version&&Array.isArray(b.px)&&b.px.length>1&&Array.isArray(b.pz)&&Array.isArray(b.pv))}
 function brainClamp(v,lo,hi){return v<lo?lo:v>hi?hi:v}
 function brainParamClamp(p){const out={};for(const k of BPARAM_NAMES){const lim=BPARAM_BOUNDS[k];let v=Number(p&&p[k]);if(!isFinite(v))v=BPARAM_DEFAULTS[k];out[k]=brainClamp(v,lim[0],lim[1])}return out}
@@ -2535,11 +2535,12 @@ const td=await simTrack(trackId),carId=610000+Math.floor(90000*Math.random());
 return new Promise((function(resolve,reject){
 let reply=null;
 const to=setTimeout((function(){cleanup();reject(new Error(tr("The simulation worker did not answer \u2014 start a race on this track once, then try again.")))}),90000);
-function cleanup(){clearTimeout(to);worker.removeEventListener("message",on)}
+function cleanup(){clearTimeout(to);worker.removeEventListener("message",on);worker.removeEventListener("error",onErr)}
+function onErr(){cleanup();reject(new Error(tr("The simulation worker did not answer \u2014 start a race on this track once, then try again.")))}
 function on(ev){const d=ev&&ev.data;if(!d)return;
 if(!reply){if(d.messageType===SIM_VERIFY_RESULT&&d.carId===carId){reply=d;try{worker.postMessage({ptTrainDump:1})}catch(e){cleanup();reject(e)}}return}
 if(d.ptTrainDump){cleanup();resolve({reply:reply,dump:d.ptTrainDump})}}
-worker.addEventListener("message",on);
+worker.addEventListener("message",on);worker.addEventListener("error",onErr);
 try{
 worker.postMessage({ptTrain:trainMsg});
 worker.postMessage({messageType:SIM_VERIFY,mountainVertices:td.mv.vertices,mountainOffset:{x:td.mv.offset.x,y:td.mv.offset.y,z:td.mv.offset.z},trackData:td.save,carId:carId,carRecording:recording,targetFrames:Math.max(2,Math.floor(targetFrames))});
@@ -2565,16 +2566,52 @@ if(px.length<8)throw new Error(tr("That run is too short to learn a line from.")
 let acc=0;
 for(let i=1;i<log.length;i++){const a=log[i-1],b=log[i];if(!Array.isArray(a)||!Array.isArray(b)||b.length<6||a.length<6)continue;let dy=Number(b[5])-Number(a[5]);if(!isFinite(dy))continue;while(dy>Math.PI)dy-=2*Math.PI;while(dy<-Math.PI)dy+=2*Math.PI;const right=!!(a[4]&2),left=!!(a[4]&8);if(right&&!left)acc+=dy;else if(left&&!right)acc-=dy}
 return {px:px,pz:pz,pv:pv,s:acc<0?-1:1}}
-async function brainSeedRun(trackId){
-let rec="",frames=0,template={};
+// The physics a run must reproduce in: the game builds its physics module once at launch with
+// the Car speed the Cheats tab had then, and every worker message carries the current grip.
+// A board run recorded at another speed or grip cannot be replayed here; a run driven on this
+// machine can. So the seed search tries board runs that match first, then local runs, then the
+// rest, and keeps the first run that reaches the finish in the worker.
+function brainPhysicsNow(){
+let speed=1,grip=1;
+try{const ack=window.__ptAckStats,f=ack&&+ack.factor;if(isFinite(f)&&f>0)speed=f}catch(e){}
+if(speed===1){try{speed=Math.max(1,Math.min(4,+cheatState().speed||1))}catch(e){}}
+try{const g=+cheatState().grip;if(isFinite(g)&&g>0)grip=g}catch(e){}
+return {speed:speed,grip:grip}}
+async function brainBoardRuns(base,trackId){
 try{
-const en=await bestRunEntry(trackId);
-if(en){const d=await apiJsonAt(copyBase(),"recordings?version=0.6.3&ids="+encodeURIComponent(en.id)),r=d&&d[0];
-if(r&&"string"==typeof r.recording&&r.recording){rec=r.recording;frames=Math.max(1,Math.floor(Number(en.frames||r.frames)||1));template={cheatSpeed:en.cheatSpeed||1,cheatGrip:en.cheatGrip||1}}}
-}catch(e){}
-if(!rec){try{for(const it of listRecords()){if(it.id!==trackId||!it.recording||null==it.frames)continue;const f=Math.floor(Number(it.frames)||0);if(f>0&&(!rec||f<frames))rec=it.recording,frames=f}}catch(e){}}
-if(!rec)throw new Error(tr("No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again."));
-return {recording:rec,frames:frames,template:template}}
+const d=await apiJsonAt(base,"leaderboard?version=0.6.3&trackId="+encodeURIComponent(trackId)+"&skip=0&amount=100&onlyVerified=true");
+const rows=(d&&d.entries)||[],out=[];
+for(const en of rows){const f=Math.floor(Number(en.frames))||0;if(f>0&&null!=en.id)out.push({base:base,id:en.id,frames:f,speed:Math.max(1,Math.min(4,+en.cheatSpeed||1)),grip:+en.cheatGrip>0?+en.cheatGrip:1})}
+return out}catch(e){return []}}
+async function brainSeedCandidates(trackId){
+const bases=[];for(const b of [copyBase(),PUBLIC_HOME,APIBASE])if(b&&-1===bases.indexOf(b))bases.push(b);
+const lists=await Promise.all(bases.map((b=>brainBoardRuns(b,trackId))));
+const all=[],seen={};
+for(const l of lists)for(const c of l){const k=c.base+"|"+c.id;if(seen[k])continue;seen[k]=1;all.push(c)}
+all.sort(((a,b)=>a.frames-b.frames));
+return all}
+async function brainSeedRun(worker,trackId,ui){
+const now=brainPhysicsNow(),board=await brainSeedCandidates(trackId);
+const fit=[],rest=[];
+for(const c of board)(c.speed===now.speed&&c.grip===now.grip?fit:rest).push(c);
+const local=[];
+try{for(const it of listRecords()){if(it.id!==trackId||!it.recording||null==it.frames)continue;const f=Math.floor(Number(it.frames)||0);if(f>0)local.push({local:1,recording:it.recording,frames:f})}}catch(e){}
+local.sort(((a,b)=>a.frames-b.frames));
+const cands=fit.concat(local,rest),maxTry=8;
+if(!cands.length)throw new Error(tr("No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again."));
+let tried=0;
+for(let i=0;i<cands.length&&tried<maxTry;i++){
+const c=cands[i];
+let rec=c.recording||"",frames=c.frames;
+if(!rec){try{const d=await apiJsonAt(c.base,"recordings?version=0.6.3&ids="+encodeURIComponent(c.id)),r=d&&d[0];if(r&&"string"==typeof r.recording&&r.recording){rec=r.recording;frames=Math.max(1,Math.floor(Number(c.frames||r.frames)||1))}}catch(e){}}
+if(!rec)continue;
+tried++;
+ui&&ui.say&&ui.say(tr("Trying seed run ")+tried+" / "+Math.min(maxTry,cands.length)+" \u2026",!1);
+try{
+const t=await brainTrainTrace(worker,trackId,rec,frames);
+return {path:t.path,frames:t.frames,recording:rec,template:{cheatSpeed:now.speed,cheatGrip:now.grip}}}catch(e){}
+}
+throw new Error(tr("No finished run reproduces with the current car speed and grip \u2014 set Cheats to a board run's speed and grip, or drive a finished run yourself, then train again.")+" ("+tr("Car speed")+" "+now.speed+"\u00d7, "+tr("Car grip")+" "+now.grip+"\u00d7)")}
 async function brainTrainTrace(worker,trackId,recording,frames){
 const cap=Math.max(30000,Math.floor(frames*1.2)+2000);
 const stride=Math.max(5,Math.ceil((frames+1000)/6000));
@@ -2611,9 +2648,9 @@ brain=brainNormalize(stored);
 }
 let frames=0,filler="";
 if(!brain){
-const seed=await brainSeedRun(trackId);
+const seed=await brainSeedRun(worker,trackId,ui);
 ui.info&&(ui.info.textContent=tr("Learning the line from a finished run\u2026"));
-const traced=await brainTrainTrace(worker,trackId,seed.recording,seed.frames);
+const traced=seed;
 brain={version:3,kind:"line",trackId:trackId,px:traced.path.px,pz:traced.path.pz,pv:traced.path.pv,p:Object.assign({},BPARAM_DEFAULTS),s:traced.path.s,runs:0,gens:0,bestMs:0,bestPct:0,bestRecording:"",history:[],template:seed.template||{},updated:Math.floor(Date.now()/1000)};
 frames=seed.frames;filler=seed.recording;
 }else{
@@ -2756,6 +2793,8 @@ if(!meta||!brainIsDriver(meta.brain)){say(tr("The stored driver is from an older
 const b=meta.brain,trained=+((b.template&&b.template.cheatSpeed)||1),now=+(cheatState().speed||1);
 if(b.trackId&&curTrack.id&&b.trackId!==curTrack.id){say(tr("This brain belongs to another track."),!0);return}
 if(Math.abs(trained-now)>0.001){say(tr("The brain was trained at a different car speed \u2014 set Cheats to that speed first."),!0);return}
+const trainedG=+((b.template&&b.template.cheatGrip)||1),nowG=+(cheatState().grip||1);
+if(Math.abs(trainedG-nowG)>0.001){say(tr("The brain was trained at a different car grip \u2014 set Cheats to that grip first."),!0);return}
 brainArm(b);stop.disabled=!1;say("",!1)}));
 stop.addEventListener("click",(ev=>{ev.preventDefault();brainOff();stop.disabled=!0}));
 const startTrain=ev=>{

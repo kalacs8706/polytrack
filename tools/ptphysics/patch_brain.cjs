@@ -24,12 +24,17 @@ const UCTL =
   "{up:t.userControls.up,right:t.userControls.right,down:t.userControls.down,left:t.userControls.left,reset:t.userControls.reset}";
 const AUTOPILOT = "((self.__ptAutoCtl&&self.__ptAutoCtl(t.frames))||" + UCTL + ")";
 
-// Version 3 of the inlined block. Older blocks (the neural brain, version 1/2) are replaced.
+// Version 4 of the inlined block. Older blocks (the neural brain 1/2, driver 3) are replaced.
 const BLOCK_START = ";(function(){var g=self;if(g.__ptBrainSetup";
+// The worker's Verify loop asks the trainer for each frame's keys. Version 4 also passes the
+// current cheat grip, so a run recorded with grip reproduces in Verify the way it drives.
+const STEP_ORIG = "n(h,a.getControls(h.frames))";
+const STEP_OLD = "n(h,(self.__ptTrainStep?self.__ptTrainStep(h,a.getControls(h.frames)):a.getControls(h.frames)),h.frames)";
+const STEP_NEW = "n(h,(self.__ptTrainStep?self.__ptTrainStep(h,a.getControls(h.frames)):a.getControls(h.frames)),h.frames,self.__ptCheatOpt())";
 
 function driverIife() {
   return [
-    ";(function(){var g=self;if(g.__ptBrainSetup===3)return;g.__ptBrainSetup=3;",
+    ";(function(){var g=self;if(g.__ptBrainSetup===4)return;g.__ptBrainSetup=4;",
     SOURCE,
     "\nvar brain=null,mem={};g.__ptStates=g.__ptStates||{};",
     // The 227-byte state is written by the step that just ran, so this stores the car's own
@@ -48,6 +53,9 @@ function driverIife() {
     "return {up:!!(1&out),right:!!(2&out),down:!!(4&out),left:!!(8&out),reset:!1};",
     "};",
     "g.__ptBits=function(c){return c?((c.up?1:0)|(c.right?2:0)|(c.down?4:0)|(c.left?8:0)):0};",
+    // The 4th argument of the worker's step applies the cheat grip; the trainer's Verify loop
+    // reads it here so grip runs reproduce in Verify. Car speed comes from the wasm factor.
+    "g.__ptCheatOpt=function(){try{var c=g.__ptCheat;if(!c)return null;var gr=+c.grip;if(!isFinite(gr)||gr<.05)gr=1;return gr!==1?{extra:0,grip:gr}:null}catch(e){return null}};",
     "g.__ptTrainBegin=function(c){g.__ptTrainMode=c&&c.mode||null;g.__ptTrainPolicy=c&&c.policy||null;g.__ptTrainStride=Math.max(1,(c&&c.stride)|0);g.__ptTrainLog=[];g.__ptTrainCtl=[];g.__ptTrainMem={};g.__ptTrainProg=0;g.__ptTrainLast=-1;};",
     "g.__ptTrainStep=function(car,rec){",
     "var m=g.__ptTrainMode;if(!m)return rec;",
@@ -106,8 +114,8 @@ function stripOldMessageHooks(w, report) {
 
 function patchWorker(w) {
   const report = [];
-  const already = w.includes("g.__ptBrainSetup===3") && w.includes("postMessage({ptTrainDump:_d})") &&
-    w.includes("self.__ptTrainMode=null");
+  const already = w.includes("g.__ptBrainSetup===4") && w.includes("postMessage({ptTrainDump:_d})") &&
+    w.includes("self.__ptTrainMode=null") && w.includes(STEP_NEW);
   if (already) {
     report.push("driver hook already present");
     return { text: w, report: report.join(", ") };
@@ -157,14 +165,16 @@ function patchWorker(w) {
     }
   }
 
-  // 4. The worker's Verify loop asks the trainer for each frame's keys.
+  // 4. The worker's Verify loop asks the trainer for each frame's keys, and steps with the
+  //    current cheat grip.
   {
-    const step = "n(h,a.getControls(h.frames))";
-    if (w.includes("self.__ptTrainStep(h,a.getControls(h.frames))")) {
+    if (w.includes(STEP_NEW)) {
       report.push("training drives verify");
-    } else if (w.includes(step)) {
-      w = w.replace(step,
-        "n(h,(self.__ptTrainStep?self.__ptTrainStep(h,a.getControls(h.frames)):a.getControls(h.frames)),h.frames)");
+    } else if (w.includes(STEP_OLD)) {
+      w = w.replace(STEP_OLD, STEP_NEW);
+      report.push("verify grip added");
+    } else if (w.includes(STEP_ORIG)) {
+      w = w.replace(STEP_ORIG, STEP_NEW);
       report.push("training drives verify");
     } else {
       throw new Error("brain: verify step anchor missing");
@@ -173,7 +183,7 @@ function patchWorker(w) {
 
   // 5. The driver itself, at the top of the worker.
   w = driverIife() + w;
-  report.push("driver v3 inlined");
+  report.push("driver v4 inlined");
   return { text: w, report: report.join(", ") };
 }
 
