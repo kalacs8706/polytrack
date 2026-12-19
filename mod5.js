@@ -50,7 +50,7 @@ const HISTKEY="pthist_";const trackFilter={on:!0};const curTrack={id:null,at:0,p
 // Track files the game itself fetched, by id. The simulation still needs a file for a community
 // track that was never opened here, so COMMUNITY says where its copy is on the build's origin.
 const trackUrls=Object.create(null);
-const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{tabHooks.Replays&&tabHooks.Replays(),tabHooks["Copy run"]&&tabHooks["Copy run"](),tabHooks.Brain&&tabHooks.Brain()}catch(e){}};
+const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{for(const k of ["Replays","Copy run","Brain","Cheat catcher","Move editor"])tabHooks[k]&&tabHooks[k]()}catch(e){}};
 function listHistory(){const out=[];try{for(const k of Object.keys(localStorage)){if(0!==k.indexOf(HISTKEY))continue;try{const v=JSON.parse(localStorage.getItem(k)||"null");if(!v||"string"!=typeof v.recording||!v.recording||"number"!=typeof v.frames)continue;out.push({key:k,slot:v.slot|0,kind:"string"==typeof v.kind?v.kind:"default",prefix:"string"==typeof v.prefix?v.prefix:"polytrack_v5_prod_",id:String(v.id||"").toLowerCase(),frames:v.frames,recording:v.recording,at:v.at|0})}catch(e){}}}catch(e){}return out}
 function pruneHistory(){try{const all=listHistory();if(all.length<=160)return;all.sort(((a,b)=>a.at-b.at));for(let i=0;i<all.length-160;i++)try{localStorage.removeItem(all[i].key)}catch(e){}}catch(e){}}
 function archiveRecord(key,val){try{const m=RECORD_RE.exec(key);if(!m||!val)return;const old=localStorage.getItem(key);if(!old||old===val)return;let o=null;try{o=JSON.parse(old)}catch(e){return}if(!o||"string"!=typeof o.recording||!o.recording||"number"!=typeof o.frames)return;const id=m[4].toLowerCase(),at=Date.now();localStorage.setItem(HISTKEY+m[2]+"_"+m[3]+"_"+id+"_"+o.frames+"_"+at,JSON.stringify({slot:Number(m[2]),kind:m[3],prefix:m[1],id:id,frames:o.frames,recording:o.recording,at:at}));pruneHistory()}catch(e){}}
@@ -3215,6 +3215,132 @@ function endResize(e){if(!resizeGrab)return;resizeGrab=null;try{e.currentTarget.
 window.addEventListener("resize",(()=>{null!=layout.x&&applyLayout()}));
 
 /* ---------- panel ---------- */
+/* ---------- Cheat catcher: compare a run's inputs with the runs next to it ---------- */
+// A copied run keeps another run's key presses and releases, mostly at the same frames. The
+// catcher reads the stored inputs (the "moves") of the run you pick and of its neighbours on
+// the board - one place above and below, then two, up to four on each side - and lines up every
+// press and release of one run with the closest press or release of the same key in the other
+// run. The share of inputs that line up, and how close they are in time, is the match score.
+const CATCH_KEYS=["up","right","down","left"],CATCH_SIDE=4,CATCH_WIN=40;
+// Reads a recording as frame lists per key: on = presses, off = releases.
+function catchToggles(recording){
+const L=readRunLists(recording),groups=[];let n=0;
+for(const k of CATCH_KEYS){
+const arr=L[k]||[],on=[],off=[];
+for(let j=0;j<arr.length;j++){const f=Math.round(Number(arr[j])||0);(0===j%2?on:off).push(f)}
+n+=arr.length;if(on.length)groups.push({id:k+"+",a:on});if(off.length)groups.push({id:k+"-",a:off})}
+return {groups:groups,n:n}}
+// Greedy nearest match of sorted frames a (mapped by scale) onto sorted frames b.
+function catchMatchGroup(a,b,scale,win){
+const used=new Uint8Array(b.length);let m=0,sum=0,c10=0,w=0,lo=0;
+for(let i=0;i<a.length;i++){
+const t=a[i]*scale;
+let l=lo,h=b.length;
+while(l<h){const mid=(l+h)>>1;if(b[mid]<t)l=mid+1;else h=mid}
+let bi=-1,bd=1e9;
+for(let k=Math.max(0,l-2);k<=Math.min(b.length-1,l+1);k++){if(used[k])continue;const d=Math.abs(b[k]-t);if(d<bd){bd=d;bi=k}}
+if(bi>=0&&bd<=win){used[bi]=1;m++;sum+=bd;if(bd<=10)c10++;w+=Math.exp(-(bd/8)*(bd/8));if(bi>lo)lo=bi}}
+return {m:m,sum:sum,c10:c10,w:w}}
+// Match score of run A against run B. `scale` maps A's frames onto B's (B.frames / A.frames),
+// so inputs that were played a little faster or slower still line up.
+function catchCompare(A,B,scale){
+let totA=0,totB=0;
+for(const g of A.groups)totA+=g.a.length;
+for(const g of B.groups)totB+=g.a.length;
+const tot=totA+totB||1;
+let w=0,c10=0,sum=0,m=0;
+for(const ga of A.groups){
+const gb=B.groups.find((g=>g.id===ga.id));if(!gb||!gb.a.length)continue;
+const ra=catchMatchGroup(ga.a,gb.a,scale,CATCH_WIN),rb=catchMatchGroup(gb.a,ga.a,1/scale,CATCH_WIN);
+w+=ra.w+rb.w;c10+=ra.c10+rb.c10;sum+=ra.sum+rb.sum;m+=ra.m+rb.m}
+const score=Math.max(0,Math.min(1,w/tot));
+return {score:score,within10:m?c10/m:0,avgShift:m?sum/m:0,matches:m,events:tot}}
+function catchVerdict(sc){return sc>=0.85?{t:"Very likely the same inputs",r:1}:sc>=0.65?{t:"Suspiciously similar",r:2}:{t:"Different inputs",r:0}}
+function catchPaintReport(report,en,rank,items){
+report.textContent="";
+const wrap=el("div","pt-replay"),top=el("div","pt-rtop");
+top.appendChild(el("span","pt-rname","#"+rank+" "+(en.nickname||"?")));
+top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
+wrap.appendChild(top);
+let worst=0,worstRank=0,worstName="";
+for(const it of items){
+const r=el("div","pt-rmeta","");
+if(it.error)r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+tr("inputs not available");
+else{
+const v=catchVerdict(it.score);
+if(it.score>worst){worst=it.score;worstRank=it.rank;worstName=it.nickname}
+r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+Math.round(it.score*100)+"% "+tr("match")+" \u00b7 "+Math.round(it.within10*100)+"% "+tr("within 10 ms")+" \u00b7 "+tr("average shift")+" "+Math.round(it.avgShift)+" ms \u00b7 "+tr(v.t);
+if(v.r===1)r.style.color="#ff8a8a";else if(v.r===2)r.style.color="#ffd27a"}
+wrap.appendChild(r)}
+const sum=el("div","pt-rmeta","");
+if(!items.length)sum.textContent=tr("No other run on this board to compare with.");
+else if(worst>0){const v=catchVerdict(worst);sum.textContent=tr("Closest match")+": #"+worstRank+" "+worstName+" \u2014 "+Math.round(worst*100)+"% \u00b7 "+tr(v.t);if(v.r===1)sum.style.color="#ff8a8a";else if(v.r===2)sum.style.color="#ffd27a"}
+else sum.textContent=tr("No neighbour with stored inputs.");
+sum.style.marginTop="4px",sum.style.fontWeight="bold";
+wrap.appendChild(sum);
+report.appendChild(wrap)}
+async function catchRecording(base,id){
+const d=await apiJsonAt(base,"recordings?version=0.6.3&ids="+encodeURIComponent(id));
+const r=Array.isArray(d)?d[0]:d;
+if(!r||"string"!=typeof r.recording||!r.recording)throw new Error("no recording");
+return r.recording}
+async function catchCheck(en,idx,rows,btn,say,report){
+if(btn.disabled)return;
+btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
+say(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
+try{
+if(null==en.id)throw new Error(tr("This run has no stored inputs."));
+const base=copyBase(),a=catchToggles(await catchRecording(base,en.id));
+const order=[];
+for(let d=1;d<=CATCH_SIDE;d++){if(idx-d>=0)order.push({rank:idx-d+1,en:rows[idx-d]});if(idx+d<rows.length)order.push({rank:idx+d+1,en:rows[idx+d]})}
+const items=await Promise.all(order.map((async o=>{
+const r={rank:o.rank,nickname:o.en.nickname||"?"};
+try{
+if(null==o.en.id)throw new Error("no id");
+const b=catchToggles(await catchRecording(base,o.en.id));
+const fa=Math.max(1,Number(en.frames)||0),fb=Math.max(1,Number(o.en.frames)||0);
+const cmp=catchCompare(a,b,fb/fa);
+r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift
+}catch(e){r.error=String((e&&e.message)||e)}
+return r})));
+catchPaintReport(report,en,idx+1,items);
+say("",!1);
+}catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
+finally{btn.disabled=!1;btn.textContent=old}
+}
+function buildCatchTab(pane){
+const head=el("div","pt-row"),info=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini",tr("Refresh"));
+rfr.type="button",head.appendChild(info),head.appendChild(rfr),pane.appendChild(head);
+const status=el("div","pt-status",""),report=el("div","pt-list"),list=el("div","pt-list");
+pane.appendChild(status),pane.appendChild(report),pane.appendChild(list);
+pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, up to four on each side. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
+const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
+let rows=[];
+const paint=async()=>{
+rows=[];report.textContent="";list.textContent="";say("",!1);
+if(!curTrack.id){info.textContent="";list.appendChild(el("div","pt-empty",tr("Open the track you want to check first.")));return}
+const base=copyBase();
+info.textContent=tr("Loading leaderboard\u2026");
+try{
+const res=await fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"});
+if(!res.ok)throw new Error("http "+res.status);
+const d=await res.json();rows=(d&&d.entries)||[];
+info.textContent=rows.length+" "+tr("runs")+" \u00b7 "+trackLabel(curTrack.id)+" \u00b7 "+tr(copyBoard());
+if(!rows.length){list.appendChild(el("div","pt-empty",tr("No leaderboard entries for this track yet.")));return}
+for(let i=0;i<rows.length;i++){
+const en=rows[i],row=el("div","pt-replay"),top=el("div","pt-rtop");
+top.appendChild(el("span","pt-rname","#"+(i+1)+" "+(en.nickname||"?")));
+top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
+const chk=el("button","pt-play",tr("Check"));chk.type="button",chk.title=tr("Compare this run's inputs with the runs next to it");
+chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report)}));
+top.appendChild(chk);row.appendChild(top);
+const badge=cheatBadgeText(en);row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
+list.appendChild(row)}
+}catch(err){info.textContent="";say(tr("Could not load the leaderboard: ")+((err&&err.message)||err),!0)}
+};
+tabHooks["Cheat catcher"]=()=>{paint()};
+rfr.addEventListener("click",(ev=>{ev.preventDefault(),say("",!1),paint()}));
+}
 function buildUI(){
 if(document.getElementById("pt-mod-panel"))return;
 const css=document.createElement("style");
@@ -3352,6 +3478,7 @@ addTab("Copy run",buildCopyTab,!0);
 addTab("Move editor",buildMoveTab,!0);
 addTab("Optimize",buildOptTab,!0);
 addTab("Brain",buildBrainTab);
+addTab("Cheat catcher",buildCatchTab);
 addTab("HUD",buildHudTab);
 addTab("Graphics",buildGraphicsTab);
 addTab("Cheats",buildCheatsTab);
