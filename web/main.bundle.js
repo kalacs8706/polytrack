@@ -2546,7 +2546,9 @@ worker.postMessage({ptTrain:trainMsg});
 worker.postMessage({messageType:SIM_VERIFY,mountainVertices:td.mv.vertices,mountainOffset:{x:td.mv.offset.x,y:td.mv.offset.y,z:td.mv.offset.z},trackData:td.save,carId:carId,carRecording:recording,targetFrames:Math.max(2,Math.floor(targetFrames))});
 }catch(e){cleanup();reject(e)}
 }))}
-function brainScore(reply,progress){const frames=Math.max(0,Math.round(Number(reply&&reply.frames)||0));if(reply&&reply.finished)return Math.max(1,frames);const p=Math.max(0,Math.min(1,Number(progress)||0));return 2e6-1e6*p-Math.min(frames,120000)/1000}
+// Smaller is better. Every finished run beats every unfinished one, however far it got, and a
+// finished run is scored by its time alone.
+function brainScore(reply,progress){const frames=Math.max(0,Math.round(Number(reply&&reply.frames)||0));if(reply&&reply.finished)return Math.max(1,frames);const p=Math.max(0,Math.min(1,Number(progress)||0));return 1e7-1e6*p-Math.min(frames,120000)/1000}
 function brainMs(reply){return Math.max(1,Math.round(Number(reply&&reply.frames)||0)-1)}
 function brainRecordingFromCtl(ctl){
 let prev=0;const ev=[];
@@ -2722,10 +2724,11 @@ note=" \u00b7 "+tr("new best run")+" "+fmtTime(storedMs)};
 }
 }
 if(improved)sigma=Math.min(0.35,sigma*1.05);else sigma=Math.max(0.015,sigma*0.88);
-// A run that drove nearly the whole line but ran out of frames gets a longer cap; a run that
+// A run that drove nearly the whole line but ran out of frames gets a longer cap, even when
+// it reached the end of the stored path without crossing the finish inside the cap; a run that
 // stopped early is a driving problem, so the cap stays and only the settings search moves.
-stalled=(improved||progress<0.9||progress>=0.995)?0:stalled+1;
-if(stalled>=5&&cap<capMax){cap=Math.min(capMax,Math.round(cap*1.25));stalled=0}
+stalled=(improved||progress<0.9)?0:stalled+1;
+if(stalled>=3&&cap<capMax){cap=Math.min(capMax,Math.round(cap*1.25));stalled=0}
 let saved=true;
 try{await pushBrain(base,trackId,brain)}catch(e){saved=false}
 publish(saved);
@@ -3757,6 +3760,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
