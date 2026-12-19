@@ -711,7 +711,9 @@ fetch(APIBASE+"/v6/polymod/mark",{method:"POST",headers:{"content-type":"text/pl
 // submission, so the server (and the admin menu) can see how it was driven and where it came from.
 (function(){try{const XP=XMLHttpRequest.prototype;if(XP.__ptCheatStamp)return;XP.__ptCheatStamp=1;
 const op=XP.open,se=XP.send;
-XP.open=function(m,u){try{this.__ptUrl=String(u||"");this.__ptMethod=String(m||"GET").toUpperCase()}catch(e){}return op.apply(this,arguments)};
+// The board calls of the game go out over XHR: read the track id (and the user hash) from the
+// URL here too, so the Brain tab and the replay tabs follow the track the game loaded.
+XP.open=function(m,u){try{this.__ptUrl=String(u||"");this.__ptMethod=String(m||"GET").toUpperCase();const tq=/[?&]trackId=([0-9a-f]{64})/i.exec(this.__ptUrl);if(tq){const uh=/[?&]userTokenHash=([0-9a-f]{64})/i.exec(this.__ptUrl);uh&&(window.__ptUserHash=uh[1]);setCurTrack(tq[1])}}catch(e){}return op.apply(this,arguments)};
 XP.send=function(b){try{
 if("POST"===this.__ptMethod&&/\/leaderboard(\?|$)/.test(this.__ptUrl||"")&&"string"==typeof b){
 // A run driven with slow motion gets the same +1 ms margin the Move editor adds, so the
@@ -2428,24 +2430,25 @@ try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipb
 try{const ta=document.createElement("textarea");ta.value=text;ta.style.cssText="position:fixed;left:-9999px;top:0";document.body.appendChild(ta),ta.select();const ok=document.execCommand("copy");return ta.remove(),!!ok}catch(e){return!1}}
 
 /* ---------- Brain: the AI driver (line driver) and its in-page trainer ---------- */
-// Driver v4 learns a racing line from a finished run: the run is replayed on the game's own
+// Driver v5 learns a racing line from a finished run: the run is replayed on the game's own
 // physics and its line, speed and steering keys become a path. While driving, the worker's
-// inlined copy (tools/ptphysics/brain.mjs) follows that path, presses the seed run's steering
-// keys while on the line, steers back toward the path when off it, and holds the speed the run
-// had there scaled by controller settings that the trainer tunes by driving whole laps in the
-// game's worker. Training runs here in the page, so it works in the desktop app and the website
+// inlined copy (tools/ptphysics/brain.mjs) follows that path, holds the speed the run had there
+// scaled by a learned speed factor, and steers with a mix of the seed run's own steering and a
+// correction toward a look-ahead point. A pulse accumulator turns that mix into smooth key
+// presses. The trainer tunes the controller settings by driving whole laps in the game's
+// worker. Training runs here in the page, so it works in the desktop app and the website
 // without Node or Python. Every better run is kept as a replay in the brain store (and in a local
 // copy), so the AI's progress can always be watched in the list below.
 const BRAIN_URL_KEY="ptBrainUrl",BRAIN_DEFAULT="https://polytrack-brain-jnt5kv-preview.freebuff.site";
 const brainBase=()=>{try{const v=localStorage.getItem(BRAIN_URL_KEY);return v&&v.trim()?v.trim().replace(/\/+$/,""):BRAIN_DEFAULT}catch(e){return BRAIN_DEFAULT}};
 const BPARAM_NAMES=["look","speed","dead","brake","hold"];
-const BPARAM_BOUNDS={look:[4,120],speed:[0.25,1.4],dead:[0.01,0.5],brake:[0,0.6],hold:[0,0.9]};
-const BPARAM_DEFAULTS={look:25,speed:1,dead:0.06,brake:0.08,hold:0.4};
+const BPARAM_BOUNDS={look:[4,120],speed:[0.25,1.4],dead:[0.01,0.5],brake:[0,0.6],hold:[0,0.8]};
+const BPARAM_DEFAULTS={look:25,speed:1,dead:0.06,brake:0.08,hold:0.5};
 const BRAIN_PAIRS=5,BRAIN_HISTORY=10,BRAIN_LOCAL="ptBrainLocal_";
 window.__ptBrainOn=!1;window.__ptBrainPending=null;
 let brainTrain=null;
 Object.assign(DE,{"Train":"Trainieren","Stop training":"Training stoppen","Stopping\u2026":"Stoppt\u2026","Training":"Training","generation":"Generation","improved":"verbessert","no gain":"kein Gewinn","new best run":"neue Bestzeit","best lap":"beste Runde","path points":"Pfadpunkte","local copy":"lokale Kopie","Progress":"Fortschritt","No AI replay stored yet.":"Noch keine KI-Wiederholung gespeichert.","Replay the AI's best run":"Die beste Fahrt der KI wiedergeben","Load the best run for this track":"Die beste Fahrt dieser Strecke laden","Loading the fastest finished run for this track\u2026":"Die schnellste Fahrt im Ziel wird geladen\u2026","Train from the seed run again":"Neu aus der Startfahrt lernen","Learning the line from a finished run\u2026":"Die Linie wird aus einer Fahrt im Ziel gelernt\u2026","The stored driver is from an older version \u2014 press Train to build the new one.":"Der gespeicherte KI-Fahrer ist von einer \u00e4lteren Version \u2014 dr\u00fccke Trainieren, um einen neuen zu bauen.","That run is too short to learn a line from.":"Diese Fahrt ist zu kurz, um eine Linie daraus zu lernen.","No finished run reproduces with the current car speed and grip \u2014 set Cheats to a board run's speed and grip, or drive a finished run yourself, then train again.":"Keine Fahrt im Ziel l\u00e4sst sich mit der aktuellen Autogeschwindigkeit und dem aktuellen Grip nachfahren \u2014 stelle die Cheats auf Tempo und Grip einer Ranglisten-Fahrt ein oder fahre selbst eine Fahrt bis ins Ziel, dann trainiere erneut.","Trying seed run ":"Startfahrt wird versucht: ","The brain was trained at a different car grip \u2014 set Cheats to that grip first.":"Der KI-Fahrer wurde mit anderem Grip trainiert \u2014 stelle die Cheats zuerst auf diesen Grip ein.","No finished run to learn from yet. Drive one on this track, or open its leaderboard, then train again.":"Noch keine Fahrt im Ziel zum Lernen. Fahre eine auf dieser Strecke oder \u00f6ffne ihre Rangliste und trainiere dann erneut.","Training needs the game's simulation worker \u2014 start a race on this track once, then try again.":"Training braucht den Simulations-Worker des Spiels \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","The simulation worker did not answer \u2014 start a race on this track once, then try again.":"Der Simulations-Worker antwortete nicht \u2014 starte einmal ein Rennen auf dieser Strecke und versuche es dann erneut.","Brain store unreachable \u2014 using the copy on this machine.":"KI-Speicher nicht erreichbar \u2014 die Kopie auf diesem Ger\u00e4t wird benutzt.","Brain store save failed: ":"KI-Speicher konnte nicht speichern: ","The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.":"Der KI-Fahrer folgt einer Linie, die aus einer Fahrt im Ziel gelernt wird: die Fahrt wird auf der Physik des Spiels nachgespielt, und das Training stellt ein, wie der Fahrer ihr folgt, indem es ganze Runden im Worker des Spiels f\u00e4hrt. Jede neue Bestzeit wird unten als Wiederholung gespeichert. Training funktioniert in der Desktop-App und auf der Website; starte nach dem \u00d6ffnen des Spiels einmal ein Rennen, damit sein Physik-Worker bereit ist.","AI driver":"KI-Fahrer","Brain released \u2014 the driver pressed nothing, so the car is yours again; it drives again when a new race starts":"KI-Fahrer freigegeben \u2014 der Fahrer hat nichts gedr\u00fcckt, das Auto ist wieder deins; beim n\u00e4chsten Rennen f\u00e4hrt er wieder","Brain armed \u2014 start the race on this track and the driver steers your car":"KI-Fahrer bereit \u2014 starte das Rennen auf dieser Strecke, dann steuert der Fahrer dein Auto"});
-function brainIsDriver(b){return !!(b&&4===b.version&&Array.isArray(b.px)&&b.px.length>1&&Array.isArray(b.pz)&&Array.isArray(b.pv))}
+function brainIsDriver(b){return !!(b&&5===b.version&&Array.isArray(b.px)&&b.px.length>1&&Array.isArray(b.pz)&&Array.isArray(b.pv))}
 function brainClamp(v,lo,hi){return v<lo?lo:v>hi?hi:v}
 function brainParamClamp(p){const out={};for(const k of BPARAM_NAMES){const lim=BPARAM_BOUNDS[k];let v=Number(p&&p[k]);if(!isFinite(v))v=BPARAM_DEFAULTS[k];out[k]=brainClamp(v,lim[0],lim[1])}return out}
 function brainNormalize(b){if(!brainIsDriver(b))return null;if(b.pz.length<b.px.length||b.pv.length<b.px.length)return null;if(!Array.isArray(b.pk))b.pk=[];b.p=brainParamClamp(b.p);b.s=-1===b.s?-1:1;if(!isFinite(b.bestPct))b.bestPct=0;if(!Array.isArray(b.history))b.history=[];return b}
@@ -2496,7 +2499,7 @@ const c=document.getElementById("pt-brain");if(c)c.remove();
 }
 function brainArm(brain){
 window.__ptBrainOn=!0;
-window.__ptBrainPending={v:4,px:brain.px,pz:brain.pz,pv:brain.pv,pk:Array.isArray(brain.pk)?brain.pk:[],p:brainParamClamp(brain.p),s:-1===brain.s?-1:1};
+window.__ptBrainPending={v:5,px:brain.px,pz:brain.pz,pv:brain.pv,pk:Array.isArray(brain.pk)?brain.pk:[],p:brainParamClamp(brain.p),s:-1===brain.s?-1:1};
 // One driver at a time: the worker asks the AI first, but a leftover recording would take
 // over again the moment the AI is stopped.
 try{autoOff()}catch(e){}
@@ -2617,7 +2620,7 @@ if(!r.reply.finished)throw new Error(tr("The seed run did not finish in the game
 const path=brainPathFromTrace(r.dump.log);
 return {path:path,frames:brainMs(r.reply),stride:stride}}
 async function brainTrainDrive(worker,trackId,brain,params,cap,stride,recording){
-const policy={v:4,px:brain.px,pz:brain.pz,pv:brain.pv,pk:Array.isArray(brain.pk)?brain.pk:[],p:params,s:-1===brain.s?-1:1};
+const policy={v:5,px:brain.px,pz:brain.pz,pv:brain.pv,pk:Array.isArray(brain.pk)?brain.pk:[],p:params,s:-1===brain.s?-1:1};
 return brainSim(worker,trackId,{mode:"drive",policy:policy,stride:stride},recording,cap)}
 async function brainVerifyRun(worker,trackId,recording,frames){
 const target=Math.max(30000,Math.floor((Number(frames)||0)*1.2)+2000);
@@ -2648,7 +2651,7 @@ if(!brain){
 const seed=await brainSeedRun(worker,trackId,ui);
 ui.info&&(ui.info.textContent=tr("Learning the line from a finished run\u2026"));
 const traced=seed;
-brain={version:4,kind:"line",trackId:trackId,px:traced.path.px,pz:traced.path.pz,pv:traced.path.pv,pk:traced.path.pk,p:Object.assign({},BPARAM_DEFAULTS),s:traced.path.s,seedMs:seed.frames,runs:0,gens:0,bestMs:0,bestPct:0,bestRecording:"",history:[],template:seed.template||{},updated:Math.floor(Date.now()/1000)};
+brain={version:5,kind:"line",trackId:trackId,px:traced.path.px,pz:traced.path.pz,pv:traced.path.pv,pk:traced.path.pk,p:Object.assign({},BPARAM_DEFAULTS),s:traced.path.s,seedMs:seed.frames,runs:0,gens:0,bestMs:0,bestPct:0,bestRecording:"",history:[],template:seed.template||{},updated:Math.floor(Date.now()/1000)};
 frames=seed.frames;filler=seed.recording;
 }else{
 frames=Math.max(brain.seedMs||0,brain.bestMs||0,1000);
@@ -2757,7 +2760,7 @@ const syncOver=()=>{overBtn.textContent=tr(startOver?"On":"Off"),overBtn.classLi
 overBtn.addEventListener("click",(ev=>{ev.preventDefault();startOver=!startOver;syncOver()}));
 overRow.appendChild(el("span","pt-label",tr("Train from the seed run again"))),overRow.appendChild(overBtn);
 pane.appendChild(info),pane.appendChild(row),pane.appendChild(trainRow),pane.appendChild(overRow),pane.appendChild(status);
-pane.appendChild(el("div","pt-hint",tr("The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics, and the trainer tunes how the driver follows it by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.")));
+pane.appendChild(el("div","pt-hint",tr("The AI driver follows a line learned from a finished run: the run is replayed on the game's own physics and its line, speed and steering keys become the path. The driver holds the speed the run had there and steers with a mix of the run's own steering and a correction toward the path. The trainer tunes this mix by driving whole laps in the game's worker. Every new best run is stored as a replay below. Training works in the desktop app and the website; start a race once after opening the game so its physics worker is ready.")));
 const histHead=el("div","pt-row");histHead.appendChild(el("span","pt-label",tr("Progress")));pane.appendChild(histHead);
 const hist=el("div","pt-list");pane.appendChild(hist);
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
