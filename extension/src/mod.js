@@ -54,7 +54,7 @@ const HISTKEY="pthist_";const trackFilter={on:!0};const curTrack={id:null,at:0,p
 // Track files the game itself fetched, by id. The simulation still needs a file for a community
 // track that was never opened here, so COMMUNITY says where its copy is on the build's origin.
 const trackUrls=Object.create(null);
-const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{tabHooks.Replays&&tabHooks.Replays(),tabHooks["Copy run"]&&tabHooks["Copy run"]()}catch(e){}};
+const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{tabHooks.Replays&&tabHooks.Replays(),tabHooks["Copy run"]&&tabHooks["Copy run"](),tabHooks.Brain&&tabHooks.Brain()}catch(e){}};
 function listHistory(){const out=[];try{for(const k of Object.keys(localStorage)){if(0!==k.indexOf(HISTKEY))continue;try{const v=JSON.parse(localStorage.getItem(k)||"null");if(!v||"string"!=typeof v.recording||!v.recording||"number"!=typeof v.frames)continue;out.push({key:k,slot:v.slot|0,kind:"string"==typeof v.kind?v.kind:"default",prefix:"string"==typeof v.prefix?v.prefix:"polytrack_v5_prod_",id:String(v.id||"").toLowerCase(),frames:v.frames,recording:v.recording,at:v.at|0})}catch(e){}}}catch(e){}return out}
 function pruneHistory(){try{const all=listHistory();if(all.length<=160)return;all.sort(((a,b)=>a.at-b.at));for(let i=0;i<all.length-160;i++)try{localStorage.removeItem(all[i].key)}catch(e){}}catch(e){}}
 function archiveRecord(key,val){try{const m=RECORD_RE.exec(key);if(!m||!val)return;const old=localStorage.getItem(key);if(!old||old===val)return;let o=null;try{o=JSON.parse(old)}catch(e){return}if(!o||"string"!=typeof o.recording||!o.recording||"number"!=typeof o.frames)return;const id=m[4].toLowerCase(),at=Date.now();localStorage.setItem(HISTKEY+m[2]+"_"+m[3]+"_"+id+"_"+o.frames+"_"+at,JSON.stringify({slot:Number(m[2]),kind:m[3],prefix:m[1],id:id,frames:o.frames,recording:o.recording,at:at}));pruneHistory()}catch(e){}}
@@ -2731,6 +2731,7 @@ const sel=document.createElement("select");sel.className="pt-num",sel.style.widt
 const tracks=optTrackList();
 for(const t of tracks){const o=document.createElement("option");o.value=t.id,o.textContent=t.name;sel.appendChild(o)}
 const initial=curTrack.id||(tracks[0]&&tracks[0].id)||"";if(initial)sel.value=initial;
+let lastCur=curTrack.id||"";
 const trackRow=el("div","pt-row");
 trackRow.appendChild(el("span","pt-label",tr("Track"))),trackRow.appendChild(sel),pane.appendChild(trackRow);
 const urlRow=el("div","pt-row"),urlIn=document.createElement("input");
@@ -2788,6 +2789,15 @@ else{info.textContent=trackLabel(id);say((err&&err.message)||String(err),!0);pai
 }};
 refresh.addEventListener("click",(ev=>{ev.preventDefault();paint()}));
 sel.addEventListener("change",(ev=>{ev.preventDefault();paint()}));
+// The track the game loaded changes the selector to it, so the Brain tab trains the track the
+// player is on instead of whichever track happened to be first when the panel opened.
+const follow=()=>{
+const cur=curTrack.id||"";
+if(cur===lastCur)return;
+lastCur=cur;
+if(brainTrain||!cur)return;
+for(const o of sel.options)if(o.value===cur){if(sel.value!==cur){sel.value=cur;paint()}break}};
+tabHooks.Brain=follow;
 drive.addEventListener("click",(ev=>{ev.preventDefault();
 if(!meta||!brainIsDriver(meta.brain)){say(tr("The stored driver is from an older version \u2014 press Train to build the new one."),!0);return}
 const b=meta.brain,trained=+((b.template&&b.template.cheatSpeed)||1),now=+(cheatState().speed||1);
