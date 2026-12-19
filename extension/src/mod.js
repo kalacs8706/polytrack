@@ -3281,7 +3281,7 @@ if(it.error)r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+tr("inputs not 
 else{
 const v=catchVerdict(it.score);
 if(it.score>worst){worst=it.score;worstRank=it.rank;worstName=it.nickname}
-r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+Math.round(it.score*100)+"% "+tr("match")+" \u00b7 "+Math.round(it.within10*100)+"% "+tr("within 10 ms")+" \u00b7 "+tr("average shift")+" "+Math.round(it.avgShift)+" ms"+(Math.abs(it.offset)>=5?" ("+tr("moved")+" "+(it.offset>0?"+":"")+Math.round(it.offset)+" ms)":"")+" \u00b7 "+tr(v.t);
+r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+Math.round(it.score*100)+"% "+tr("match")+" \u00b7 "+Math.round(it.within10*100)+"% "+tr("within 10 ms")+" \u00b7 "+tr("average shift")+" "+Math.round(it.avgShift)+" ms"+(it.score>=0.5&&Math.abs(it.offset)>=5?" ("+tr("moved")+" "+(it.offset>0?"+":"")+Math.round(it.offset)+" ms)":"")+" \u00b7 "+tr(v.t);
 if(v.r===1)r.style.color="#ff8a8a";else if(v.r===2)r.style.color="#ffd27a"}
 wrap.appendChild(r)}
 const sum=el("div","pt-rmeta","");
