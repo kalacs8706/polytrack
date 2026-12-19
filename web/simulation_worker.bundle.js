@@ -1,4 +1,4 @@
-;(function(){var g=self;if(g.__ptBrainSetup===6)return;g.__ptBrainSetup=6;// The AI driver, shared by the physics host (tools/ptphysics/host.mjs) and the in-page worker.
+;(function(){var g=self;if(g.__ptBrainSetup===7)return;g.__ptBrainSetup=7;// The AI driver, shared by the physics host (tools/ptphysics/host.mjs) and the in-page worker.
 //
 // This file is the single definition of how the AI drives: build_brain.cjs (through
 // patch_brain.cjs) strips the `export` keywords and inlines it into the game's simulation
@@ -7,16 +7,15 @@
 //
 // What the driver is
 // ------------------
-// Driver v5 ("pulsed line driver") learns a racing line from a run you already have: the run
-// is replayed through the game's own physics and its positions, speed and steering keys are
-// stored as a path. While driving, every frame it finds where the car is on that path, looks
-// ahead along it and holds the speed the run had there, scaled by a learned speed factor. The
-// steering command is the sum of the demonstration's own steering (pk, the keys the seed run
-// pressed at each path point, averaged over the next few points into a duty cycle) and a
-// proportional correction toward the look-ahead point. A pulse accumulator turns that command
-// into key presses, so the driver can steer half way with on/off keys instead of swinging the
-// wheel to full lock. Five controller settings (look-ahead, speed, steering gain, braking
-// margin, seed steering weight) are tuned by the in-page trainer.
+// Driver v6 ("line driver") learns a racing line from a run you already have: the run is
+// replayed through the game's own physics and its positions, speed and steering keys are stored
+// as a path. While driving, every frame it finds where the car is on that path, looks ahead
+// along it and holds the speed the run had there, scaled by a learned speed factor. When the
+// car heads away from the look-ahead point it steers back toward it (full lock toward the
+// point until the error crosses the hold band); on the line it lets the car run straight.
+// Five controller settings (look-ahead, speed, steering deadband, braking margin, steering
+// hold) are tuned by the in-page trainer. (v4/v5 tried to copy the seed run's own steering keys
+// as well; on the real physics that steered the car off the line more often than it helped.)
 //
 // The path, the demonstration keys and the settings are the whole "brain" (see the Brain tab).
 // Sizes are plain JSON numbers, so a brain saved by the trainer drives in the worker unchanged.
@@ -24,17 +23,17 @@
 // Keep it dependency-free and classic-script safe: no imports, no top-level names that could
 // clash with the worker's own code (the inlined copy sits inside its own function scope).
 
-const DRIVER_VERSION = 5;
+const DRIVER_VERSION = 6;
 
 const PARAM_NAMES = ["look", "speed", "dead", "brake", "hold"];
-const DEFAULT_PARAMS = { look: 25, speed: 1, dead: 0.06, brake: 0.08, hold: 0.5 };
+const DEFAULT_PARAMS = { look: 25, speed: 1, dead: 0.06, brake: 0.08, hold: 0.4 };
 // [low, high] for each setting. The trainer keeps every candidate inside these limits.
 const PARAM_LIMITS = {
   look: [4, 120],
   speed: [0.25, 1.4],
   dead: [0.01, 0.5],
   brake: [0, 0.6],
-  hold: [0, 0.8],
+  hold: [0, 0.9],
 };
 
 function clamp(v, lo, hi) {
@@ -150,22 +149,8 @@ function seedSteerAt(policy, i) {
   return 0;
 }
 
-// The seed run's steering over the next `win` path points as a duty cycle in [-1, 1]: +1 means
-// the seed held the yaw-up key at every point, -1 the yaw-down key at every point, 0.5 half the
-// time. The seed taps its keys, so a single point says little; the average says how hard the
-// corner is steered.
-function seedSteerDuty(policy, i, win) {
-  const pk = policy && policy.pk;
-  if (!pk || !pk.length) return 0;
-  const w = Math.max(1, win | 0);
-  let sum = 0;
-  for (let k = 0; k < w; k++) sum += seedSteerAt(policy, i + k);
-  return sum / w;
-}
-
 // One frame of driving. Returns the keys as a bitmask: 1 up, 2 right, 4 down, 8 left.
-// `mem` is the driver's per-car memory: {i: path index, acc: steering pulse accumulator,
-// prog: lap share}.
+// `mem` is the driver's per-car memory: {i: path index, st: steering state, prog: lap share}.
 function driverControls(policy, state, mem) {
   if (!policy || !policy.px || !policy.px.length || !state) return 0;
   const px = policy.px, pz = policy.pz, pv = policy.pv;
@@ -173,9 +158,9 @@ function driverControls(policy, state, mem) {
   const p = policy.p || DEFAULT_PARAMS;
   const look = clamp(Number(p.look) || DEFAULT_PARAMS.look, 1, Math.max(1, n - 1));
   const speed = clamp(Number(p.speed) || DEFAULT_PARAMS.speed, 0.05, 3);
-  const dead = clamp(Number(p.dead) || DEFAULT_PARAMS.dead, 0.001, 1.5);
+  const dead = clamp(Number(p.dead) || DEFAULT_PARAMS.dead, 0.001, 1);
   const brake = clamp(Number(p.brake) || 0, 0, 2);
-  const hold = clamp(Number(p.hold) || 0, 0, 1);
+  const hold = clamp(Number(p.hold) || 0, 0, 0.95);
   if (!mem || typeof mem !== "object") mem = {};
 
   const i = nearestIndex(policy, state.x, state.z, mem.i, look);
@@ -189,30 +174,27 @@ function driverControls(policy, state, mem) {
   // s = +1 when the right key turns the car toward a larger yaw angle. The trainer works this
   // out from the seed run, so the driver does not depend on the game's steering sign.
   const sgn = policy.s === -1 ? -1 : 1;
-  // Steering command in [-1, 1], positive = turn toward a larger yaw angle:
-  //   hold * duty  the seed run's own steering over the next few path points
-  //   err / dead   the heading error toward the look-ahead point; full authority at `dead` rad
-  // The pulse accumulator presses the steering key for a frame when the running sum reaches
-  // half a frame: a command of 0.25 presses one frame in four. With on/off keys this is how
-  // the driver steers half way; a held full-lock key would swing the car off a fast line.
-  const ff = hold * seedSteerDuty(policy, i, 6);
-  const fb = clamp(err / dead, -1, 1);
-  const u = clamp(ff + fb, -1, 1);
-  let acc = (Number(mem.acc) || 0) + u;
-  let st = 0;
-  if (acc >= 0.5) { st = 1; acc -= 1; }
-  else if (acc <= -0.5) { st = -1; acc += 1; }
-  mem.acc = acc;
+  // turn > 0 means the car has to turn toward a larger yaw angle. sgn says which key does that,
+  // so the steering decision stays the same whatever the game's steering sign is. Outside the
+  // deadband the driver holds the steering key toward the look-ahead point until the error
+  // drops inside the hold band, then releases it and lets the car run.
+  const turn = err;
+  let st = mem.st || 0;
+  if (st > 0 && turn < dead * hold) st = 0;
+  else if (st < 0 && turn > -dead * hold) st = 0;
+  if (st === 0) {
+    if (turn > dead) st = 1;
+    else if (turn < -dead) st = -1;
+  }
+  mem.st = st;
   const steer = st * sgn;
 
-  // Throttle: hold the seed run's speed at this point of the path, scaled by `speed`. The car
-  // stays on the throttle and brakes only when it is `brake` above the target. Letting it coast
-  // between the two leaves it slower than the line was driven, and then the steering no longer
-  // fits the corners.
+  // Throttle: hold the seed run's speed at this point of the path, scaled by `speed`.
   const target = Math.max(1, (Number(pv[t]) || 0) * speed);
   const sp = Number(state.speed) || 0;
-  const down = sp > target * (1 + brake) ? 1 : 0;
-  const up = down ? 0 : 1;
+  let up = 0, down = 0;
+  if (sp < target) up = 1;
+  else if (sp > target * (1 + brake)) down = 1;
 
   return (up ? 1 : 0) | (steer > 0 ? 2 : 0) | (down ? 4 : 0) | (steer < 0 ? 8 : 0);
 }
