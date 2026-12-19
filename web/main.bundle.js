@@ -3221,7 +3221,7 @@ window.addEventListener("resize",(()=>{null!=layout.x&&applyLayout()}));
 // the board - one place above and below, then two, up to four on each side - and lines up every
 // press and release of one run with the closest press or release of the same key in the other
 // run. The share of inputs that line up, and how close they are in time, is the match score.
-const CATCH_KEYS=["up","right","down","left"],CATCH_SIDE=4,CATCH_WIN=40;
+const CATCH_KEYS=["up","right","down","left"],CATCH_SIDE=4,CATCH_WIN=40,CATCH_SHIFT=64,CATCH_STEP=8;
 // Reads a recording as frame lists per key: on = presses, off = releases.
 function catchToggles(recording){
 const L=readRunLists(recording),groups=[];let n=0;
@@ -3230,11 +3230,11 @@ const arr=L[k]||[],on=[],off=[];
 for(let j=0;j<arr.length;j++){const f=Math.round(Number(arr[j])||0);(0===j%2?on:off).push(f)}
 n+=arr.length;if(on.length)groups.push({id:k+"+",a:on});if(off.length)groups.push({id:k+"-",a:off})}
 return {groups:groups,n:n}}
-// Greedy nearest match of sorted frames a (mapped by scale) onto sorted frames b.
-function catchMatchGroup(a,b,scale,win){
+// Greedy nearest match of sorted frames a (mapped by scale and shift) onto sorted frames b.
+function catchMatchGroup(a,b,scale,shift,win){
 const used=new Uint8Array(b.length);let m=0,sum=0,c10=0,w=0,lo=0;
 for(let i=0;i<a.length;i++){
-const t=a[i]*scale;
+const t=a[i]*scale+shift;
 let l=lo,h=b.length;
 while(l<h){const mid=(l+h)>>1;if(b[mid]<t)l=mid+1;else h=mid}
 let bi=-1,bd=1e9;
@@ -3242,19 +3242,27 @@ for(let k=Math.max(0,l-2);k<=Math.min(b.length-1,l+1);k++){if(used[k])continue;c
 if(bi>=0&&bd<=win){used[bi]=1;m++;sum+=bd;if(bd<=10)c10++;w+=Math.exp(-(bd/8)*(bd/8));if(bi>lo)lo=bi}}
 return {m:m,sum:sum,c10:c10,w:w}}
 // Match score of run A against run B. `scale` maps A's frames onto B's (B.frames / A.frames),
-// so inputs that were played a little faster or slower still line up.
+// so inputs that were played a little faster or slower still line up; a small global time
+// shift (all inputs moved a few frames earlier or later) is searched too, and the best one is
+// reported. Without that, moving every input 20 ms earlier would hide a copied run.
 function catchCompare(A,B,scale){
 let totA=0,totB=0;
 for(const g of A.groups)totA+=g.a.length;
 for(const g of B.groups)totB+=g.a.length;
-const tot=totA+totB||1;
+const tot=totA+totB||1,shared=[];
+for(const ga of A.groups){const gb=B.groups.find((g=>g.id===ga.id));if(gb&&gb.a.length)shared.push([ga.a,gb.a])}
+const at=function(shift){
 let w=0,c10=0,sum=0,m=0;
-for(const ga of A.groups){
-const gb=B.groups.find((g=>g.id===ga.id));if(!gb||!gb.a.length)continue;
-const ra=catchMatchGroup(ga.a,gb.a,scale,CATCH_WIN),rb=catchMatchGroup(gb.a,ga.a,1/scale,CATCH_WIN);
+for(const [a,b] of shared){
+const ra=catchMatchGroup(a,b,scale,shift,CATCH_WIN),rb=catchMatchGroup(b,a,1/scale,-shift,CATCH_WIN);
 w+=ra.w+rb.w;c10+=ra.c10+rb.c10;sum+=ra.sum+rb.sum;m+=ra.m+rb.m}
-const score=Math.max(0,Math.min(1,w/tot));
-return {score:score,within10:m?c10/m:0,avgShift:m?sum/m:0,matches:m,events:tot}}
+return {shift:shift,score:Math.max(0,Math.min(1,w/tot)),within10:m?c10/m:0,avgShift:m?sum/m:0,matches:m}}
+let best=at(0);
+for(let s=-CATCH_SHIFT;s<=CATCH_SHIFT;s+=CATCH_STEP){if(!s)continue;const c=at(s);if(c.score>best.score)best=c}
+// A second pass around the best coarse shift refines it to the frame.
+for(let s=best.shift-CATCH_STEP+2;s<=best.shift+CATCH_STEP-2;s+=2){const c=at(s);if(c.score>best.score)best=c}
+best.events=tot;
+return best}
 function catchVerdict(sc){return sc>=0.85?{t:"Very likely the same inputs",r:1}:sc>=0.65?{t:"Suspiciously similar",r:2}:{t:"Different inputs",r:0}}
 function catchPaintReport(report,en,rank,items){
 report.textContent="";
@@ -3269,7 +3277,7 @@ if(it.error)r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+tr("inputs not 
 else{
 const v=catchVerdict(it.score);
 if(it.score>worst){worst=it.score;worstRank=it.rank;worstName=it.nickname}
-r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+Math.round(it.score*100)+"% "+tr("match")+" \u00b7 "+Math.round(it.within10*100)+"% "+tr("within 10 ms")+" \u00b7 "+tr("average shift")+" "+Math.round(it.avgShift)+" ms \u00b7 "+tr(v.t);
+r.textContent="#"+it.rank+" "+it.nickname+" \u2014 "+Math.round(it.score*100)+"% "+tr("match")+" \u00b7 "+Math.round(it.within10*100)+"% "+tr("within 10 ms")+" \u00b7 "+tr("average shift")+" "+Math.round(it.avgShift)+" ms"+(Math.abs(it.offset)>=5?" ("+tr("moved")+" "+(it.offset>0?"+":"")+Math.round(it.offset)+" ms)":"")+" \u00b7 "+tr(v.t);
 if(v.r===1)r.style.color="#ff8a8a";else if(v.r===2)r.style.color="#ffd27a"}
 wrap.appendChild(r)}
 const sum=el("div","pt-rmeta","");
@@ -3300,7 +3308,7 @@ if(null==o.en.id)throw new Error("no id");
 const b=catchToggles(await catchRecording(base,o.en.id));
 const fa=Math.max(1,Number(en.frames)||0),fb=Math.max(1,Number(o.en.frames)||0);
 const cmp=catchCompare(a,b,fb/fa);
-r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift
+r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.shift
 }catch(e){r.error=String((e&&e.message)||e)}
 return r})));
 catchPaintReport(report,en,idx+1,items);
@@ -3749,6 +3757,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
