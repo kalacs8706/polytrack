@@ -3321,17 +3321,22 @@ return res.json()}
 // and that limit is per address, so more connections do not help. Calls wait for a free slot
 // here instead, and the recordings behind a run are pulled ten at a time (one call takes a
 // comma list of ids; eleven or more is a 400).
-let catchLastCall=0;
+let catchLastCall=0,catchInFlight=0;
+// Waits for a launch slot (280 ms apart, so about 3.5 calls a second) and for a free connection
+// (at most four calls in flight). A call that waits for its answer does not block the next launch.
 async function catchSlot(){
-const w=catchLastCall+280-Date.now();
-if(w>0)await new Promise((r=>setTimeout(r,w)));
-catchLastCall=Date.now()}
+for(;;){
+const now=Date.now();
+if(catchInFlight<4&&now>=catchLastCall+280){catchInFlight++;catchLastCall=now;return}
+await new Promise((r=>setTimeout(r,catchInFlight<4?Math.max(1,catchLastCall+280-now):60)))}}
+async function catchCall(url,onWait){
+await catchSlot();
+try{return await catchFetchJson(url,onWait)}finally{catchInFlight=Math.max(0,catchInFlight-1)}}
 async function catchRecordings(base,ids,onWait){
 const out=new Array(ids.length).fill(null);
 for(let i=0;i<ids.length;i+=10){
 const chunk=ids.slice(i,i+10);
-await catchSlot();
-const d=await catchFetchJson(base+"/v6/recordings?version=0.6.3&ids="+chunk.map(encodeURIComponent).join(","),onWait);
+const d=await catchCall(base+"/v6/recordings?version=0.6.3&ids="+chunk.map(encodeURIComponent).join(","),onWait);
 if(Array.isArray(d)){for(let k=0;k<chunk.length;k++)out[i+k]=d[k]||null}else out[i]=d}
 return out}
 async function catchCheck(en,idx,rows,btn,say,report,count,prog,more){
@@ -3348,24 +3353,30 @@ const base=copyBase();
 // number the player typed in the "Runs to check" box.
 const want=Math.max(1,Math.min(5000,Math.floor(Number(count)||8))),order=[];
 // Pull more of the board first when the selected run sits near the end of what is loaded.
-if(more)while(idx+Math.ceil(want/2)>=rows.length){const n0=rows.length;await more();if(rows.length<=n0)break}
+// A run near the top of the board takes almost all its neighbours from below, so allow for that.
+const below=want-Math.min(idx,Math.ceil(want/2));
+if(more)while(idx+below>=rows.length){const n0=rows.length;await more();if(rows.length<=n0)break}
 for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
 if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
 const total=order.length+1;let done=1;
 setProg(done,total);
-const items=[];let a=null;
-// The selected run rides in the first batch with the first nine neighbours.
-const all=[{rank:idx+1,en:en}].concat(order);
-for(let i=0;i<all.length;i+=10){
-const chunk=all.slice(i,i+10),pulled=await catchRecordings(base,chunk.map(o=>o.en.id),onWait);
+const items=new Array(order.length),jobs=[];
+// The selected run is read first, then its neighbours go out in batches of ten. Batches launch
+// 280 ms apart and overlap, so a big check keeps the board busy without tripping its limit.
+const selfRec=await catchRecordings(base,[en.id],onWait);
+if(!selfRec[0]||"string"!=typeof selfRec[0].recording||!selfRec[0].recording)throw new Error("no recording");
+const a=catchToggles(selfRec[0].recording);
+for(let i=0;i<order.length;i+=10){
+const at=i,chunk=order.slice(i,i+10);
+jobs.push((async()=>{
+let pulled=null,perr=null;
+try{pulled=await catchRecordings(base,chunk.map(o=>o.en.id),onWait)}catch(e){perr=e}
 for(let k=0;k<chunk.length;k++){
-const o=chunk[k],rec=pulled[k];
-if(i+k===0){
-if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("no recording");
-a=catchToggles(rec.recording);continue}
-const r={rank:o.rank,nickname:o.en.nickname||"?"};items.push(r);
+const o=chunk[k],rec=pulled&&pulled[k],r={rank:o.rank,nickname:o.en.nickname||"?"};
+items[at+k]=r;
 try{
+if(perr)throw perr;
 if(null==o.en.id)throw new Error("no id");
 if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("no recording");
 const b=catchToggles(rec.recording);
@@ -3375,7 +3386,8 @@ r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.s
 }catch(e){r.error=String((e&&e.message)||e)}
 done++;setProg(done,total)}
 await new Promise((r=>setTimeout(r,0)));
-}
+})())}
+await Promise.all(jobs);
 catchPaintReport(report,en,idx+1,items);
 say("",!1);
 }catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
@@ -3426,8 +3438,7 @@ const g=gen;
 moreBtn.disabled=!0;
 const p=(async()=>{
 try{
-await catchSlot();
-const d=await catchFetchJson(copyBase()+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip="+rows.length+"&amount="+PAGE+"&onlyVerified=false",onWait);
+const d=await catchCall(copyBase()+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip="+rows.length+"&amount="+PAGE+"&onlyVerified=false",onWait);
 if(g!==gen)return rows.length;
 const ent=(d&&d.entries)||[];
 total=ent.length?Math.max(rows.length+ent.length,Number(d&&d.total)||0):rows.length;
