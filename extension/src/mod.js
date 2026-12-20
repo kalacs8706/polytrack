@@ -3303,10 +3303,12 @@ const d=await apiJsonAt(base,"recordings?version=0.6.3&ids="+encodeURIComponent(
 const r=Array.isArray(d)?d[0]:d;
 if(!r||"string"!=typeof r.recording||!r.recording)throw new Error("no recording");
 return r.recording}
-async function catchCheck(en,idx,rows,btn,say,report,count){
+async function catchCheck(en,idx,rows,btn,say,report,count,prog){
 if(btn.disabled)return;
 btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
 say(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
+const setProg=(d,t)=>{if(prog){prog.wrap.style.display="block",prog.fill.style.width=Math.max(0,Math.min(100,Math.round(100*d/Math.max(1,t))))+"%"}say(tr("Checking")+" "+Math.min(d,t)+" / "+t+"\u2026",!1)};
+if(prog)prog.wrap.style.display="block",prog.fill.style.width="0%";
 try{
 if(null==en.id)throw new Error(tr("This run has no stored inputs."));
 const base=copyBase(),a=catchToggles(await catchRecording(base,en.id));
@@ -3316,6 +3318,8 @@ const want=Math.max(1,Math.min(32,Math.floor(Number(count)||8))),order=[];
 for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
 if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
+const total=order.length+1;let done=1;
+setProg(done,total);
 const items=await Promise.all(order.map((async o=>{
 const r={rank:o.rank,nickname:o.en.nickname||"?"};
 try{
@@ -3325,11 +3329,12 @@ const fa=Math.max(1,Number(en.frames)||0),fb=Math.max(1,Number(o.en.frames)||0);
 const cmp=catchCompare(a,b,fb/fa);
 r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.shift
 }catch(e){r.error=String((e&&e.message)||e)}
+done++;setProg(done,total);
 return r})));
 catchPaintReport(report,en,idx+1,items);
 say("",!1);
 }catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
-finally{btn.disabled=!1;btn.textContent=old}
+finally{if(prog)prog.wrap.style.display="none";btn.disabled=!1;btn.textContent=old}
 }
 function buildCatchTab(pane){
 const head=el("div","pt-row"),info=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini",tr("Refresh"));
@@ -3340,12 +3345,18 @@ const cntRow=el("div","pt-row"),cntLab=el("span","pt-label",tr("Runs to check"))
 cntIn.type="number",cntIn.className="pt-num",cntIn.min="1",cntIn.max="32",cntIn.step="1",cntIn.value="8",cntIn.title=tr("How many runs next to the selected run to compare with it"),cntIn.style.width="70px";
 cntRow.appendChild(cntLab),cntRow.appendChild(cntIn),pane.appendChild(cntRow);
 const status=el("div","pt-status",""),report=el("div","pt-list"),list=el("div","pt-list");
-pane.appendChild(status),pane.appendChild(report),pane.appendChild(list);
-pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, up to four on each side. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
+// Progress bar for a Check: fills as the runs of the selected run and its neighbours come back.
+const progWrap=el("div","pt-prog"),progFill=el("div","pt-prog-fill");
+progWrap.style.cssText="display:none;height:10px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin:6px 0";
+progFill.style.cssText="height:100%;width:0%;background:#5ac8fa;transition:width .15s linear";
+progWrap.appendChild(progFill);
+const prog={wrap:progWrap,fill:progFill};
+pane.appendChild(status),pane.appendChild(progWrap),pane.appendChild(report),pane.appendChild(list);
+pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, and so on, up to the number in Runs to check. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
 let rows=[];
 const paint=async()=>{
-rows=[];report.textContent="";list.textContent="";say("",!1);
+rows=[];report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";
 if(!curTrack.id){info.textContent="";list.appendChild(el("div","pt-empty",tr("Open the track you want to check first.")));return}
 const base=copyBase();
 info.textContent=tr("Loading leaderboard\u2026");
@@ -3360,7 +3371,7 @@ const en=rows[i],row=el("div","pt-replay"),top=el("div","pt-rtop");
 top.appendChild(el("span","pt-rname","#"+(i+1)+" "+(en.nickname||"?")));
 top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
 const chk=el("button","pt-play",tr("Check"));chk.type="button",chk.title=tr("Compare this run's inputs with the runs next to it");
-chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value)}));
+chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value,prog)}));
 top.appendChild(chk);row.appendChild(top);
 const badge=cheatBadgeText(en);row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
 list.appendChild(row)}
