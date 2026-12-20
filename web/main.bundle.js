@@ -3330,16 +3330,21 @@ const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.c
 const base=copyBase(),a=catchToggles(await catchRecording(base,en.id,onWait));
 // The nearest runs on the board come first: one place above, one below, then two, up to the
 // number the player typed in the "Runs to check" box.
-const want=Math.max(1,Math.min(32,Math.floor(Number(count)||8))),order=[];
+const want=Math.max(1,Math.min(5000,Math.floor(Number(count)||8))),order=[];
 // Pull more of the board first when the selected run sits near the end of what is loaded.
-if(more)for(let g=0;g<50&&idx+Math.ceil(want/2)>=rows.length;g++){const n0=rows.length;await more();if(rows.length<=n0)break}
+if(more)while(idx+Math.ceil(want/2)>=rows.length){const n0=rows.length;await more();if(rows.length<=n0)break}
 for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
 if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
 const total=order.length+1;let done=1;
 setProg(done,total);
-const items=await Promise.all(order.map((async o=>{
-const r={rank:o.rank,nickname:o.en.nickname||"?"};
+const items=new Array(order.length);let next=0;
+// Six requests run at a time, so a big check does not flood the board and get 429 on every call.
+// Each run is scored as soon as it comes back, so the progress bar moves and the page stays live.
+const work=async()=>{
+for(;;){
+const k=next++;if(k>=order.length)return;
+const o=order[k],r={rank:o.rank,nickname:o.en.nickname||"?"};items[k]=r;
 try{
 if(null==o.en.id)throw new Error("no id");
 const b=catchToggles(await catchRecording(base,o.en.id,onWait));
@@ -3348,7 +3353,9 @@ const cmp=catchCompare(a,b,fb/fa);
 r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.shift
 }catch(e){r.error=String((e&&e.message)||e)}
 done++;setProg(done,total);
-return r})));
+if(0===done%4)await new Promise((r=>setTimeout(r,0)));
+}};
+await Promise.all(Array.from({length:Math.min(6,order.length)},work));
 catchPaintReport(report,en,idx+1,items);
 say("",!1);
 }catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
@@ -3360,7 +3367,7 @@ rfr.type="button",head.appendChild(info),head.appendChild(rfr),pane.appendChild(
 const cntRow=el("div","pt-row"),cntLab=el("span","pt-label",tr("Runs to check")),cntIn=document.createElement("input");
 // How many runs next to the selected one are pulled and compared: 8 means the 4 nearest above
 // and the 4 nearest below it (or fewer when the board ends first).
-cntIn.type="number",cntIn.className="pt-num",cntIn.min="1",cntIn.max="32",cntIn.step="1",cntIn.value="8",cntIn.title=tr("How many runs next to the selected run to compare with it"),cntIn.style.width="70px";
+cntIn.type="number",cntIn.className="pt-num",cntIn.min="1",cntIn.max="5000",cntIn.step="1",cntIn.value="8",cntIn.title=tr("How many runs next to the selected run to compare with it"),cntIn.style.width="80px";
 cntRow.appendChild(cntLab),cntRow.appendChild(cntIn),pane.appendChild(cntRow);
 const status=el("div","pt-status",""),report=el("div","pt-list"),list=el("div","pt-list");
 // Progress bar for a Check: fills as the runs of the selected run and its neighbours come back.
@@ -3833,6 +3840,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
