@@ -3313,11 +3313,23 @@ await new Promise((r=>setTimeout(r,wait)));wait=Math.min(8000,Math.round(wait*1.
 if(!res.ok){const e=new Error("http "+res.status);e.status=res.status;throw e}
 return res.json()}
 }
-async function catchRecording(base,id,onWait){
-const d=await catchFetchJson(base+"/v6/recordings?version=0.6.3&ids="+encodeURIComponent(id),onWait);
-const r=Array.isArray(d)?d[0]:d;
-if(!r||"string"!=typeof r.recording||!r.recording)throw new Error("no recording");
-return r.recording}
+// The board refuses calls that come faster than about four a second (HTTP 429, no wait header),
+// and that limit is per address, so more connections do not help. Calls wait for a free slot
+// here instead, and the recordings behind a run are pulled ten at a time (one call takes a
+// comma list of ids; eleven or more is a 400).
+let catchLastCall=0;
+async function catchSlot(){
+const w=catchLastCall+280-Date.now();
+if(w>0)await new Promise((r=>setTimeout(r,w)));
+catchLastCall=Date.now()}
+async function catchRecordings(base,ids,onWait){
+const out=new Array(ids.length).fill(null);
+for(let i=0;i<ids.length;i+=10){
+const chunk=ids.slice(i,i+10);
+await catchSlot();
+const d=await catchFetchJson(base+"/v6/recordings?version=0.6.3&ids="+chunk.map(encodeURIComponent).join(","),onWait);
+if(Array.isArray(d)){for(let k=0;k<chunk.length;k++)out[i+k]=d[k]||null}else out[i]=d}
+return out}
 async function catchCheck(en,idx,rows,btn,say,report,count,prog,more){
 if(btn.disabled)return;
 btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
@@ -3327,7 +3339,7 @@ if(prog)prog.wrap.style.display="block",prog.fill.style.width="0%";
 try{
 if(null==en.id)throw new Error(tr("This run has no stored inputs."));
 const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1);
-const base=copyBase(),a=catchToggles(await catchRecording(base,en.id,onWait));
+const base=copyBase();
 // The nearest runs on the board come first: one place above, one below, then two, up to the
 // number the player typed in the "Runs to check" box.
 const want=Math.max(1,Math.min(5000,Math.floor(Number(count)||8))),order=[];
@@ -3338,24 +3350,28 @@ if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
 const total=order.length+1;let done=1;
 setProg(done,total);
-const items=new Array(order.length);let next=0;
-// Six requests run at a time, so a big check does not flood the board and get 429 on every call.
-// Each run is scored as soon as it comes back, so the progress bar moves and the page stays live.
-const work=async()=>{
-for(;;){
-const k=next++;if(k>=order.length)return;
-const o=order[k],r={rank:o.rank,nickname:o.en.nickname||"?"};items[k]=r;
+const items=[];let a=null;
+// The selected run rides in the first batch with the first nine neighbours.
+const all=[{rank:idx+1,en:en}].concat(order);
+for(let i=0;i<all.length;i+=10){
+const chunk=all.slice(i,i+10),pulled=await catchRecordings(base,chunk.map(o=>o.en.id),onWait);
+for(let k=0;k<chunk.length;k++){
+const o=chunk[k],rec=pulled[k];
+if(i+k===0){
+if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("no recording");
+a=catchToggles(rec.recording);continue}
+const r={rank:o.rank,nickname:o.en.nickname||"?"};items.push(r);
 try{
 if(null==o.en.id)throw new Error("no id");
-const b=catchToggles(await catchRecording(base,o.en.id,onWait));
+if(!rec||"string"!=typeof rec.recording||!rec.recording)throw new Error("no recording");
+const b=catchToggles(rec.recording);
 const fa=Math.max(1,Number(en.frames)||0),fb=Math.max(1,Number(o.en.frames)||0);
 const cmp=catchCompare(a,b,fb/fa);
 r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.shift
 }catch(e){r.error=String((e&&e.message)||e)}
-done++;setProg(done,total);
-if(0===done%4)await new Promise((r=>setTimeout(r,0)));
-}};
-await Promise.all(Array.from({length:Math.min(6,order.length)},work));
+done++;setProg(done,total)}
+await new Promise((r=>setTimeout(r,0)));
+}
 catchPaintReport(report,en,idx+1,items);
 say("",!1);
 }catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
@@ -3406,6 +3422,7 @@ const g=gen;
 moreBtn.disabled=!0;
 const p=(async()=>{
 try{
+await catchSlot();
 const d=await catchFetchJson(copyBase()+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip="+rows.length+"&amount="+PAGE+"&onlyVerified=false",onWait);
 if(g!==gen)return rows.length;
 const ent=(d&&d.entries)||[];
