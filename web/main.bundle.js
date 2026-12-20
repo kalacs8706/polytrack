@@ -3294,12 +3294,31 @@ else sum.textContent=tr("No neighbour with stored inputs.");
 sum.style.marginTop="8px",sum.style.fontWeight="bold",sum.style.fontSize="15px",sum.style.lineHeight="1.5",sum.style.whiteSpace="normal";
 wrap.appendChild(sum);
 report.appendChild(wrap)}
-async function catchRecording(base,id){
-const d=await apiJsonAt(base,"recordings?version=0.6.3&ids="+encodeURIComponent(id));
+// Fetch JSON with retry. The board and the recordings answer 429 when many requests come at
+// once; wait and try again instead of failing the check.
+async function catchFetchJson(url,onWait){
+let n=0,wait=700;
+for(;;){
+let res=null,err=null;
+try{res=await fetch(url,{cache:"no-store"})}catch(e){err=e}
+if(res&&res.status===429){
+if(n>=7){const e=new Error("http 429");e.status=429;throw e}
+const ra=Number(res.headers.get("retry-after")),ms=isFinite(ra)&&ra>0?Math.min(15000,Math.max(500,ra*1000)):wait;
+if(onWait)onWait(++n,ms);
+await new Promise((r=>setTimeout(r,ms)));wait=Math.min(8000,Math.round(wait*1.7));continue}
+if(err){
+if(n>=5)throw err;
+if(onWait)onWait(++n,wait);
+await new Promise((r=>setTimeout(r,wait)));wait=Math.min(8000,Math.round(wait*1.7));continue}
+if(!res.ok){const e=new Error("http "+res.status);e.status=res.status;throw e}
+return res.json()}
+}
+async function catchRecording(base,id,onWait){
+const d=await catchFetchJson(base+"/v6/recordings?version=0.6.3&ids="+encodeURIComponent(id),onWait);
 const r=Array.isArray(d)?d[0]:d;
 if(!r||"string"!=typeof r.recording||!r.recording)throw new Error("no recording");
 return r.recording}
-async function catchCheck(en,idx,rows,btn,say,report,count,prog){
+async function catchCheck(en,idx,rows,btn,say,report,count,prog,more){
 if(btn.disabled)return;
 btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
 say(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
@@ -3307,10 +3326,13 @@ const setProg=(d,t)=>{if(prog){prog.wrap.style.display="block",prog.fill.style.w
 if(prog)prog.wrap.style.display="block",prog.fill.style.width="0%";
 try{
 if(null==en.id)throw new Error(tr("This run has no stored inputs."));
-const base=copyBase(),a=catchToggles(await catchRecording(base,en.id));
+const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1);
+const base=copyBase(),a=catchToggles(await catchRecording(base,en.id,onWait));
 // The nearest runs on the board come first: one place above, one below, then two, up to the
 // number the player typed in the "Runs to check" box.
 const want=Math.max(1,Math.min(32,Math.floor(Number(count)||8))),order=[];
+// Pull more of the board first when the selected run sits near the end of what is loaded.
+if(more)for(let g=0;g<50&&idx+Math.ceil(want/2)>=rows.length;g++){const n0=rows.length;await more();if(rows.length<=n0)break}
 for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
 if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
@@ -3320,7 +3342,7 @@ const items=await Promise.all(order.map((async o=>{
 const r={rank:o.rank,nickname:o.en.nickname||"?"};
 try{
 if(null==o.en.id)throw new Error("no id");
-const b=catchToggles(await catchRecording(base,o.en.id));
+const b=catchToggles(await catchRecording(base,o.en.id,onWait));
 const fa=Math.max(1,Number(en.frames)||0),fb=Math.max(1,Number(o.en.frames)||0);
 const cmp=catchCompare(a,b,fb/fa);
 r.score=cmp.score;r.within10=cmp.within10;r.avgShift=cmp.avgShift;r.offset=cmp.shift
@@ -3347,32 +3369,59 @@ progWrap.style.cssText="display:none;height:10px;border-radius:6px;background:rg
 progFill.style.cssText="height:100%;width:0%;background:#5ac8fa;transition:width .15s linear";
 progWrap.appendChild(progFill);
 const prog={wrap:progWrap,fill:progFill};
-pane.appendChild(status),pane.appendChild(progWrap),pane.appendChild(report),pane.appendChild(list);
-pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, and so on, up to the number in Runs to check. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
+// Footer under the list: shows how much of the board is loaded and pulls the next page.
+const foot=el("div","pt-row"),footInfo=el("span","pt-count",""),moreBtn=el("button","pt-mini",tr("Load more runs"));
+moreBtn.type="button",foot.style.display="none",foot.appendChild(footInfo),foot.appendChild(moreBtn);
+pane.appendChild(status),pane.appendChild(progWrap),pane.appendChild(report),pane.appendChild(list),pane.appendChild(foot);
+pane.appendChild(el("div","pt-hint",tr("Pick a run to compare its inputs (the keys it pressed and released, and when) with the runs next to it on the board: one place above and below, then two, and so on, up to the number in Runs to check. Scroll down or press Load more runs to pull the rest of the board. A run that copies another run's inputs keeps the same keys pressed and released at about the same times, so those two runs line up frame for frame.")));
 const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
-let rows=[];
-const paint=async()=>{
-rows=[];report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";
-if(!curTrack.id){info.textContent="";list.appendChild(el("div","pt-empty",tr("Open the track you want to check first.")));return}
-const base=copyBase();
-info.textContent=tr("Loading leaderboard\u2026");
-try{
-const res=await fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"});
-if(!res.ok)throw new Error("http "+res.status);
-const d=await res.json();rows=(d&&d.entries)||[];
-info.textContent=rows.length+" "+tr("runs")+" \u00b7 "+trackLabel(curTrack.id)+" \u00b7 "+tr(copyBoard());
-if(!rows.length){list.appendChild(el("div","pt-empty",tr("No leaderboard entries for this track yet.")));return}
-for(let i=0;i<rows.length;i++){
-const en=rows[i],row=el("div","pt-replay"),top=el("div","pt-rtop");
+// The board is pulled in pages of 100 runs, the most one leaderboard request gives. More pages
+// load as the list is scrolled to the bottom or when Load more runs is pressed.
+const PAGE=100;
+let rows=[],total=0,loading=null,gen=0;
+const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1);
+const paintInfo=()=>{
+info.textContent=rows.length+(total>rows.length?" / "+total:"")+" "+tr("runs")+" \u00b7 "+trackLabel(curTrack.id)+" \u00b7 "+tr(copyBoard());
+if(rows.length&&rows.length<total){foot.style.display="",footInfo.textContent=rows.length+" / "+total+" "+tr("loaded"),moreBtn.disabled=!1,moreBtn.textContent=tr("Load")+" "+Math.min(PAGE,total-rows.length)+" "+tr("more")}
+else foot.style.display="none"};
+const addRow=(en,i)=>{
+const row=el("div","pt-replay"),top=el("div","pt-rtop");
 top.appendChild(el("span","pt-rname","#"+(i+1)+" "+(en.nickname||"?")));
 top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
 const chk=el("button","pt-play",tr("Check"));chk.type="button",chk.title=tr("Compare this run's inputs with the runs next to it");
-chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value,prog)}));
+chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value,prog,loadPage)}));
 top.appendChild(chk);row.appendChild(top);
 const badge=cheatBadgeText(en);row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
-list.appendChild(row)}
-}catch(err){info.textContent="";say(tr("Could not load the leaderboard: ")+((err&&err.message)||err),!0)}
-};
+list.appendChild(row)};
+const loadPage=()=>{
+if(loading)return loading;
+const g=gen;
+moreBtn.disabled=!0;
+const p=(async()=>{
+try{
+const d=await catchFetchJson(copyBase()+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip="+rows.length+"&amount="+PAGE+"&onlyVerified=false",onWait);
+if(g!==gen)return rows.length;
+const ent=(d&&d.entries)||[];
+total=ent.length?Math.max(rows.length+ent.length,Number(d&&d.total)||0):rows.length;
+for(const en of ent){rows.push(en);addRow(en,rows.length-1)}
+if(!rows.length)list.appendChild(el("div","pt-empty",tr("No leaderboard entries for this track yet.")));
+say("",!1);paintInfo();
+}catch(err){if(g===gen){say(tr("Could not load the leaderboard: ")+((err&&err.message)||err),!0);paintInfo()}}
+return rows.length})();
+loading=p;
+const done=()=>{if(loading===p)loading=null;if(g===gen)moreBtn.disabled=!1};
+p.then(done,done);
+return p};
+const paint=async()=>{
+gen++;loading=null;rows=[];total=0;report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";foot.style.display="none";
+const sc=pane.parentNode;if(sc&&"scrollTop" in sc)sc.scrollTop=0;
+if(!curTrack.id){info.textContent="";list.appendChild(el("div","pt-empty",tr("Open the track you want to check first.")));return}
+info.textContent=tr("Loading leaderboard\u2026");
+await loadPage()};
+// Auto-load the next page when the list is scrolled near the bottom.
+const sc=pane.parentNode;
+if(sc&&sc.addEventListener)sc.addEventListener("scroll",(()=>{if(!curTrack.id||loading||!rows.length||rows.length>=total)return;if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-140)loadPage()}));
+moreBtn.addEventListener("click",(ev=>{ev.preventDefault();if(!loading)loadPage()}));
 tabHooks["Cheat catcher"]=()=>{paint()};
 rfr.addEventListener("click",(ev=>{ev.preventDefault(),say("",!1),paint()}));
 }
@@ -3784,6 +3833,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
