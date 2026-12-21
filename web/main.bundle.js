@@ -3296,11 +3296,13 @@ wrap.appendChild(sum);
 report.appendChild(wrap)}
 // Fetch JSON with retry. The board and the recordings answer 429 when many requests come at
 // once; wait and try again instead of failing the check.
-async function catchFetchJson(url,onWait){
+async function catchFetchJson(url,onWait,stale){
 let n=0,wait=700;
 for(;;){
+if(stale&&stale())throw CATCH_STALE;
 let res=null,err=null;
 try{res=await fetch(url,{cache:"no-store"})}catch(e){err=e}
+if(stale&&stale())throw CATCH_STALE;
 if(res&&res.status===429){
 if(n>=7){const e=new Error("http 429");e.status=429;throw e}
 const ra=Number(res.headers.get("retry-after")),ms=isFinite(ra)&&ra>0?Math.min(15000,Math.max(500,ra*1000)):wait;
@@ -3318,6 +3320,9 @@ return res.json()}
 // here instead, and the recordings behind a run are pulled ten at a time (one call takes a
 // comma list of ids; eleven or more is a 400).
 let catchLastCall=0,catchInFlight=0;
+// A check belongs to the track it was started on: when the tab repaints for another track (or a
+// new Check starts), the old check stops at its next wait and touches no part of the panel.
+const CATCH_STALE={stale:1};
 // Waits for a launch slot (280 ms apart, so about 3.5 calls a second) and for a free connection
 // (at most four calls in flight). A call that waits for its answer does not block the next launch.
 async function catchSlot(){
@@ -3325,25 +3330,32 @@ for(;;){
 const now=Date.now();
 if(catchInFlight<4&&now>=catchLastCall+280){catchInFlight++;catchLastCall=now;return}
 await new Promise((r=>setTimeout(r,catchInFlight<4?Math.max(1,catchLastCall+280-now):60)))}}
-async function catchCall(url,onWait){
+async function catchCall(url,onWait,stale){
+if(stale&&stale())throw CATCH_STALE;
 await catchSlot();
-try{return await catchFetchJson(url,onWait)}finally{catchInFlight=Math.max(0,catchInFlight-1)}}
-async function catchRecordings(base,ids,onWait){
+if(stale&&stale()){catchInFlight=Math.max(0,catchInFlight-1);throw CATCH_STALE}
+try{return await catchFetchJson(url,onWait,stale)}finally{catchInFlight=Math.max(0,catchInFlight-1)}}
+async function catchRecordings(base,ids,onWait,stale){
 const out=new Array(ids.length).fill(null);
 for(let i=0;i<ids.length;i+=10){
+if(stale&&stale())throw CATCH_STALE;
 const chunk=ids.slice(i,i+10);
-const d=await catchCall(base+"/v6/recordings?version=0.6.3&ids="+chunk.map(encodeURIComponent).join(","),onWait);
+const d=await catchCall(base+"/v6/recordings?version=0.6.3&ids="+chunk.map(encodeURIComponent).join(","),onWait,stale);
+if(stale&&stale())throw CATCH_STALE;
 if(Array.isArray(d)){for(let k=0;k<chunk.length;k++)out[i+k]=d[k]||null}else out[i]=d}
 return out}
-async function catchCheck(en,idx,rows,btn,say,report,count,prog,more){
+async function catchCheck(en,idx,rows,btn,say,report,count,prog,more,stale){
 if(btn.disabled)return;
+const isStale=()=>{try{return !!(stale&&stale())}catch(e){return!1}};
+if(isStale())return;
 btn.disabled=!0;const old=btn.textContent;btn.textContent="\u2026";
-say(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
-const setProg=(d,t)=>{if(prog){prog.wrap.style.display="block",prog.fill.style.width=Math.max(0,Math.min(100,Math.round(100*d/Math.max(1,t))))+"%"}say(tr("Checking")+" "+Math.min(d,t)+" / "+t+"\u2026",!1)};
+const guardSay=(t,on)=>{if(!isStale())say(t,on)};
+guardSay(tr("Pulling the moves of the run and its neighbours\u2026"),!1);
+const setProg=(d,t)=>{if(isStale())return;if(prog){prog.wrap.style.display="block",prog.fill.style.width=Math.max(0,Math.min(100,Math.round(100*d/Math.max(1,t))))+"%"}say(tr("Checking")+" "+Math.min(d,t)+" / "+t+"\u2026",!1)};
 if(prog)prog.wrap.style.display="block",prog.fill.style.width="0%";
 try{
 if(null==en.id)throw new Error(tr("This run has no stored inputs."));
-const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1);
+const onWait=(n,ms)=>{if(!isStale())say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1)};
 const base=copyBase();
 // The nearest runs on the board come first: one place above, one below, then two, up to the
 // number the player typed in the "Runs to check" box.
@@ -3351,7 +3363,7 @@ const want=Math.max(1,Math.min(5000,Math.floor(Number(count)||8))),order=[];
 // Pull more of the board first when the selected run sits near the end of what is loaded.
 // A run near the top of the board takes almost all its neighbours from below, so allow for that.
 const below=want-Math.min(idx,Math.ceil(want/2));
-if(more)while(idx+below>=rows.length){const n0=rows.length;await more();if(rows.length<=n0)break}
+if(more)while(idx+below>=rows.length){if(isStale())throw CATCH_STALE;const n0=rows.length;await more();if(isStale())throw CATCH_STALE;if(rows.length<=n0)break}
 for(let d=1;order.length<want&&(idx-d>=0||idx+d<rows.length);d++){
 if(idx-d>=0&&order.length<want)order.push({rank:idx-d+1,en:rows[idx-d]});
 if(idx+d<rows.length&&order.length<want)order.push({rank:idx+d+1,en:rows[idx+d]})}
@@ -3360,15 +3372,18 @@ setProg(done,total);
 const items=new Array(order.length),jobs=[];
 // The selected run is read first, then its neighbours go out in batches of ten. Batches launch
 // 280 ms apart and overlap, so a big check keeps the board busy without tripping its limit.
-const selfRec=await catchRecordings(base,[en.id],onWait);
+const selfRec=await catchRecordings(base,[en.id],onWait,isStale);
+if(isStale())throw CATCH_STALE;
 if(!selfRec[0]||"string"!=typeof selfRec[0].recording||!selfRec[0].recording)throw new Error("no recording");
 const a=catchToggles(selfRec[0].recording);
 for(let i=0;i<order.length;i+=10){
 const at=i,chunk=order.slice(i,i+10);
 jobs.push((async()=>{
 let pulled=null,perr=null;
-try{pulled=await catchRecordings(base,chunk.map(o=>o.en.id),onWait)}catch(e){perr=e}
+try{pulled=await catchRecordings(base,chunk.map(o=>o.en.id),onWait,isStale)}catch(e){perr=e}
+if(perr&&perr.stale)throw CATCH_STALE;
 for(let k=0;k<chunk.length;k++){
+if(isStale())throw CATCH_STALE;
 const o=chunk[k],rec=pulled&&pulled[k],r={rank:o.rank,nickname:o.en.nickname||"?"};
 items[at+k]=r;
 try{
@@ -3384,10 +3399,14 @@ done++;setProg(done,total)}
 await new Promise((r=>setTimeout(r,0)));
 })())}
 await Promise.all(jobs);
+if(isStale())throw CATCH_STALE;
 catchPaintReport(report,en,idx+1,items);
 say("",!1);
-}catch(err){say(tr("Check failed: ")+((err&&err.message)||err),!0)}
-finally{if(prog)prog.wrap.style.display="none";btn.disabled=!1;btn.textContent=old}
+}catch(err){
+if(err===CATCH_STALE||(err&&err.stale)||isStale())return;
+say(tr("Check failed: ")+((err&&err.message)||err),!0)
+}
+finally{if(!isStale()&&prog)prog.wrap.style.display="none";btn.disabled=!1;btn.textContent=old}
 }
 function buildCatchTab(pane){
 const head=el("div","pt-row"),info=el("span","pt-count","Loading\u2026"),rfr=el("button","pt-mini",tr("Refresh"));
@@ -3413,7 +3432,7 @@ const say=(t,on)=>{status.textContent=t||"",status.classList.toggle("on",!!t)};
 // The board is pulled in pages of 100 runs, the most one leaderboard request gives. More pages
 // load as the list is scrolled to the bottom or when Load more runs is pressed.
 const PAGE=100;
-let rows=[],total=0,loading=null,gen=0;
+let rows=[],total=0,loading=null,gen=0,checkSeq=0;
 const onWait=(n,ms)=>say(tr("Too many requests, retrying")+" "+Math.max(1,Math.ceil(ms/1000))+" s ("+n+")\u2026",!1);
 const paintInfo=()=>{
 info.textContent=rows.length+(total>rows.length?" / "+total:"")+" "+tr("runs")+" \u00b7 "+trackLabel(curTrack.id)+" \u00b7 "+tr(copyBoard());
@@ -3424,7 +3443,7 @@ const row=el("div","pt-replay"),top=el("div","pt-rtop");
 top.appendChild(el("span","pt-rname","#"+(i+1)+" "+(en.nickname||"?")));
 top.appendChild(el("span","pt-rtime",fmtTime(en.frames)));
 const chk=el("button","pt-play",tr("Check"));chk.type="button",chk.title=tr("Compare this run's inputs with the runs next to it");
-chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();catchCheck(en,i,rows,chk,say,report,cntIn.value,prog,loadPage)}));
+chk.addEventListener("click",(ev=>{ev.preventDefault(),ev.stopPropagation();const seq=++checkSeq;catchCheck(en,i,rows,chk,say,report,cntIn.value,prog,loadPage,()=>seq!==checkSeq)}));
 top.appendChild(chk);row.appendChild(top);
 const badge=cheatBadgeText(en);row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
 list.appendChild(row)};
@@ -3448,7 +3467,7 @@ const done=()=>{if(loading===p)loading=null;if(g===gen)moreBtn.disabled=!1};
 p.then(done,done);
 return p};
 const paint=async()=>{
-gen++;loading=null;rows=[];total=0;report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";foot.style.display="none";
+gen++;checkSeq++;loading=null;rows=[];total=0;report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";foot.style.display="none";
 const sc=pane.parentNode;if(sc&&"scrollTop" in sc)sc.scrollTop=0;
 if(!curTrack.id){info.textContent="";list.appendChild(el("div","pt-empty",tr("Open the track you want to check first.")));return}
 info.textContent=tr("Loading leaderboard\u2026");
@@ -3868,6 +3887,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
