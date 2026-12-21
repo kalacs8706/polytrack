@@ -600,6 +600,9 @@ boardSrc=next,copySrc="public"===boardSrc?"official":"mine";
 try{localStorage.setItem(BOARDKEY,boardSrc),localStorage.setItem(COPYSRCKEY,copySrc)}catch(e){}
 for(const hook of boardHooks)try{hook()}catch(e){}}
 function setCopySrc(v){setBoard("official"===v?"public":"private")}
+// A run was accepted by a board: drop the cached badge and place reads so the next look at the
+// track screen or the leaderboard fetches fresh rows once.
+function boardViewsChanged(){try{ledCache={key:"",at:0,entries:null};rankCache={key:"",at:0,data:undefined}}catch(e){}}
 // The game draws its own leaderboard with XMLHttpRequest against the API base baked into its
 // bundle, so the switch only moved this panel's lists until that layer moved too. Every board
 // read the game makes - the list, the user's own row and the recordings behind a row - follows
@@ -674,9 +677,11 @@ try{x.dispatchEvent(new Event(r.status?"load":"error"))}catch(e){}
 const rec=/[?&]recording=([^&]*)/.exec(data),key=p.url+" "+(rec?rec[1]:data);
 if(SUBMIT_MEMO.key===key&&Date.now()-SUBMIT_MEMO.at<120000){
 const m=SUBMIT_MEMO;
+if(m.status>=200&&m.status<300)boardViewsChanged();
 return void setTimeout((()=>done({status:m.status,text:m.text},m.url)),0)};
 ask(p.url).then((r=>(r.ok||!p.move||p.orig===p.url)?{r:r,url:p.url}:ask(p.orig).then((b=>({r:b,url:p.orig})),(()=>({r:r,url:p.url}))))).then((o=>{
 if(o.r.ok)SUBMIT_MEMO.key=key,SUBMIT_MEMO.at=Date.now(),SUBMIT_MEMO.status=o.r.status,SUBMIT_MEMO.text=o.r.text,SUBMIT_MEMO.url=o.url;
+if(o.r.ok&&"POST"===p.method)boardViewsChanged();
 done(o.r,o.url)}),(()=>done({status:0,text:""},p.url)))};
 }catch(e){}})();
 function syncBoardBtn(){
@@ -1042,11 +1047,16 @@ if(!base||!curTrack.id)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
 const key=boardSrc+"|"+curTrack.id+"|"+rows.length,now=Date.now();
-if(ledCache.key!==key||now-ledCache.at>15000){
-  ledCache={key:key,at:now,entries:null};
+// One read per view. A second read only happens when the board, the track, the page or a new
+// run changes the rows, or after five minutes, so an idle leaderboard screen stops asking the
+// server again and again (each call costs the server's small daily request budget).
+const ttl=ledCache.key===key&&ledCache.entries?300000:60000;
+if(ledCache.key!==key||now-ledCache.at>ttl){
+  if(ledCache.key!==key)ledCache={key:key,at:now,entries:null};else ledCache.at=now;
+  const k=key;
   fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"})
-    .then(r=>r.json()).then(d=>{ledCache.entries=(d&&d.entries)||[]}).catch(()=>{});
-  return}
+    .then(r=>r.ok?r.json():null).then(d=>{if(ledCache.key===k&&d&&d.entries)ledCache.entries=d.entries}).catch(()=>{});
+  if(!ledCache.entries)return}
 if(!ledCache.entries)return;
 for(let i=0;i<rows.length;i++){
   const row=rows[i],txt=row.textContent||"";
@@ -1086,12 +1096,15 @@ const row=rows[1];if(!row)return;
 const base=copyBase(),hash=window.__ptUserHash||"";
 if(!base||!curTrack.id||!hash)return;
 const key=boardSrc+"|"+curTrack.id+"|"+hash,now=Date.now();
-if(rankCache.key!==key||now-rankCache.at>20000){
-rankCache={key:key,at:now,data:undefined};
+// One read per track and board, then one every five minutes. A finished run clears the cache
+// right away (boardViewsChanged), so a new place shows at once without polling the server.
+const ttl=rankCache.key===key&&rankCache.data?300000:60000;
+if(rankCache.key!==key||now-rankCache.at>ttl){
+if(rankCache.key!==key)rankCache={key:key,at:now,data:undefined};else rankCache.at=now;
 fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=1&onlyVerified=false&userTokenHash="+encodeURIComponent(hash),{cache:"no-store"})
 .then(r=>r.ok?r.json():null)
-.then(d=>{if(rankCache.key!==key)return;const u=d&&d.userEntry,t=d&&d.total;rankCache.data=u&&u.position>0&&t>0?{position:u.position,total:t}:null})
-.catch(()=>{if(rankCache.key===key)rankCache.data=null});
+.then(d=>{if(rankCache.key!==key||!d)return;const u=d.userEntry,t=d.total;rankCache.data=u&&u.position>0&&t>0?{position:u.position,total:t}:null})
+.catch(()=>{});
 return;
 }
 const d=rankCache.data;if(!d)return;
@@ -1208,7 +1221,7 @@ row.appendChild(el("div","pt-rmeta",badge?badge:tr("clean")));
 list.appendChild(row)}
 }catch(err){count.textContent="";say(tr("Copy failed: ")+((err&&err.message)||err)+((err&&err.status||"official"!==copySrc)?"":" \u2014 "+tr("The official board only answers the official game page.")),!0)}
 };
-tabHooks["Copy run"]=()=>{paint()};
+tabHooks["Copy run"]=()=>{if(currentTab==="Copy run")paint()};
 rfr.addEventListener("click",(ev=>{ev.preventDefault(),armed=0,wipe.textContent=tr("Remove all accounts on this machine"),paintAcc(),say("",!1),paint()}));
 }
 
@@ -3476,7 +3489,9 @@ await loadPage()};
 const sc=pane.parentNode;
 if(sc&&sc.addEventListener)sc.addEventListener("scroll",(()=>{if(!curTrack.id||loading||!rows.length||rows.length>=total)return;if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-140)loadPage()}));
 moreBtn.addEventListener("click",(ev=>{ev.preventDefault();if(!loading)loadPage()}));
-tabHooks["Cheat catcher"]=()=>{paint()};
+// A hidden tab makes no request: a track change stops any Check that is still running and drops
+// the old list; opening the tab again calls paint() and loads the board of the new track.
+tabHooks["Cheat catcher"]=()=>{if(currentTab==="Cheat catcher"){paint();return}gen++;checkSeq++;loading=null;report.textContent="";list.textContent="";say("",!1);progWrap.style.display="none";foot.style.display="none"};
 rfr.addEventListener("click",(ev=>{ev.preventDefault(),say("",!1),paint()}));
 }
 function buildUI(){
@@ -3887,6 +3902,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
