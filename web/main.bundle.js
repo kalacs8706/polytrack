@@ -684,6 +684,48 @@ if(o.r.ok)SUBMIT_MEMO.key=key,SUBMIT_MEMO.at=Date.now(),SUBMIT_MEMO.status=o.r.s
 if(o.r.ok&&"POST"===p.method)boardViewsChanged();
 done(o.r,o.url)}),(()=>done({status:0,text:""},p.url)))};
 }catch(e){}})();
+// The game loads a track file with an XMLHttpRequest that has no time limit. When that request
+// stalls (a long-idle connection can stop answering, for example on an iPad), its promise never
+// settles and Play stays on the loading spinner until the page is reloaded. The track file is
+// small, so put a time limit on each attempt and ask again on a fresh connection when an attempt
+// stalls or fails. The game gets the answer through the request it is already watching.
+(function(){try{
+const XP=XMLHttpRequest.prototype;
+if(XP.__ptTrackRetry)return;
+XP.__ptTrackRetry=1;
+const open=XP.open,send=XP.send,setHeader=XP.setRequestHeader;
+const shadow=(x,k,v)=>{try{Object.defineProperty(x,k,{configurable:!0,get:function(){return v}})}catch(e){}};
+const isTrack=u=>{try{const s=String(null==u?"":u).split("?")[0].split("#")[0];return /\.track$/i.test(s)}catch(e){return!1}};
+const LIMIT=1e4,RETRY=1500,TRIES=3;
+XP.open=function(method,url,async){
+let info=null;
+try{const m=String(method||"GET").toUpperCase();if("GET"===m&&isTrack(url))info={url:String(url),headers:{},sent:!1}}catch(e){}
+this.__ptTrack=info;
+return open.apply(this,arguments)};
+XP.setRequestHeader=function(k,v){try{const q=this.__ptTrack;if(q&&!q.sent){q.headers[String(k)]=String(v);return}}catch(e){}return setHeader.apply(this,arguments)};
+XP.send=function(body){
+const q=this.__ptTrack;
+if(!q||q.sent||null!=body&&""!==body)return send.apply(this,arguments);
+q.sent=!0;
+const x=this;
+const finish=(status,text,url)=>{
+shadow(x,"readyState",4),shadow(x,"status",status),shadow(x,"responseText",text),shadow(x,"response",text),shadow(x,"responseURL",url);
+try{x.onreadystatechange&&x.onreadystatechange.call(x)}catch(e){}
+try{x.dispatchEvent(new Event(status?"load":"error"))}catch(e){}
+};
+const again=n=>{if(n+1<TRIES)return void setTimeout((()=>attempt(n+1)),RETRY);finish(0,"",q.url)};
+const attempt=n=>{
+const ctrl="function"==typeof AbortController?new AbortController:null;
+let done=0;
+const timer=setTimeout((()=>{if(done)return;done=1;try{ctrl&&ctrl.abort()}catch(e){}again(n)}),LIMIT);
+const ok=text=>{if(done)return;done=1,clearTimeout(timer),finish(200,text,q.url)};
+const fail=status=>{if(done)return;done=1,clearTimeout(timer);status?finish(status,"",q.url):again(n)};
+fetch(q.url,{method:"GET",headers:q.headers,signal:ctrl?ctrl.signal:undefined}).then((r=>{
+if(r.ok)return r.text().then(ok,(()=>fail(0)));
+if(r.status>=500)return fail(0);
+fail(r.status)}),(()=>fail(0))).catch((()=>fail(0)))};
+attempt(0)};
+}catch(e){}})();
 function syncBoardBtn(){
 if(!boardBtn)return;
 const now=copyBoard();
@@ -3910,6 +3952,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
