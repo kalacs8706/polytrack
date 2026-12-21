@@ -602,7 +602,7 @@ for(const hook of boardHooks)try{hook()}catch(e){}}
 function setCopySrc(v){setBoard("official"===v?"public":"private")}
 // A run was accepted by a board: drop the cached badge and place reads so the next look at the
 // track screen or the leaderboard fetches fresh rows once.
-function boardViewsChanged(){try{ledCache={key:"",at:0,entries:null};rankCache={key:"",at:0,data:undefined}}catch(e){}}
+function boardViewsChanged(){try{ledCache={key:"",at:0,entries:null,fail:!1};rankCache={key:"",at:0,data:undefined}}catch(e){}}
 // The game draws its own leaderboard with XMLHttpRequest against the API base baked into its
 // bundle, so the switch only moved this panel's lists until that layer moved too. Every board
 // read the game makes - the list, the user's own row and the recordings behind a row - follows
@@ -1047,15 +1047,23 @@ if(!base||!curTrack.id)return;
 const box=root.querySelector(".container");if(!box)return;
 const rows=box.querySelectorAll("button.main");if(!rows.length)return;
 const key=boardSrc+"|"+curTrack.id+"|"+rows.length,now=Date.now();
-// One read per view. A second read only happens when the board, the track, the page or a new
-// run changes the rows, or after five minutes, so an idle leaderboard screen stops asking the
-// server again and again (each call costs the server's small daily request budget).
-const ttl=ledCache.key===key&&ledCache.entries?300000:60000;
-if(ledCache.key!==key||now-ledCache.at>ttl){
-  if(ledCache.key!==key)ledCache={key:key,at:now,entries:null};else ledCache.at=now;
+// One read per view. A second read only happens when the board, the track, the page (a row that
+// is not in the cache) or a new run changes the rows, or after five minutes, so an idle
+// leaderboard screen stops asking the server again and again (each call costs the server's
+// small daily request budget). A failed read waits a minute before it tries again.
+const same=ledCache.key===key,t0=rows[0].textContent||"";
+// The read covers the top 100 runs, so the game's pages 1 to 5 (20 rows each) are in it.
+const pgEl=root.querySelector(".pages button.page.selected"),pg=pgEl?parseInt(pgEl.textContent,10)||0:0;
+const covered=!pg||pg*20<=100;
+const hit=!!(covered&&same&&ledCache.entries&&ledCache.entries.some(x=>x.nickname&&-1!==t0.indexOf(x.nickname)));
+const ttl=ledCache.fail?60000:hit||!covered?300000:4000;
+if(!same||now-ledCache.at>ttl){
+  if(!same)ledCache={key:key,at:now,entries:null,fail:!1};else ledCache.at=now,ledCache.fail=!1;
   const k=key;
   fetch(base+"/v6/leaderboard?version=0.6.3&trackId="+encodeURIComponent(curTrack.id)+"&skip=0&amount=100&onlyVerified=false",{cache:"no-store"})
-    .then(r=>r.ok?r.json():null).then(d=>{if(ledCache.key===k&&d&&d.entries)ledCache.entries=d.entries}).catch(()=>{});
+    .then(r=>{if(!r.ok)throw new Error("http "+r.status);return r.json()})
+    .then(d=>{if(ledCache.key===k&&d&&d.entries)ledCache.entries=d.entries})
+    .catch(()=>{if(ledCache.key===k)ledCache.fail=!0});
   if(!ledCache.entries)return}
 if(!ledCache.entries)return;
 for(let i=0;i<rows.length;i++){
@@ -3902,6 +3910,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
