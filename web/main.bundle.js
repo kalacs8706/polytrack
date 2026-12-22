@@ -158,20 +158,20 @@ window.addEventListener("blur",(()=>{for(const code in keys)keys[code]=!1}));
 /* ---------- renderer + camera ---------- */
 const up=new c.Pq0(0,1,0),right=new c.Pq0(1,0,0),off=new c.Pq0(),orig=x.prototype.update;
 const baseRatio=new WeakMap();
-let renderer=null,sceneRef=null,camRef=null,drawCalls=0,triangles=0,appliedWireframe=!1;
+let renderer=null,sceneRef=null,camRef=null,drawCalls=0,triangles=0,wfScene=null,wfOn=!1;
 let hookedRenderers=0;
 const hookRenderer=r=>{
 if(!r||r.__ptHooked)return r;
 r.__ptHooked=!0;
 const origRender=r.render&&r.render.bind(r),origSet=r.setPixelRatio&&r.setPixelRatio.bind(r);
-if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{applyOrbit()}catch(e){}try{applyBatch(s)}catch(e){}try{applyCull(s,c)}catch(e){}try{applyIdleShadow(s,r)}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
+if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{if(wfScene!==s||wfOn!==(gfx.wireframe===!0)){wfScene=s,wfOn=gfx.wireframe===!0,setWireframe(wfOn)}}catch(e){}try{applyOrbit()}catch(e){}try{applyBatch(s)}catch(e){}try{applyCull(s,c)}catch(e){}try{applyIdleShadow(s,r)}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
 if(origSet)r.setPixelRatio=function(v){baseRatio.set(r,v);if("number"==typeof v&&gfx.scale!==1)v*=gfx.scale;return origSet.call(r,v)};
 renderer=r,hookedRenderers++;
 return r};
 window.__ptMakeRenderer=function(o){const K=(function(){try{return n(9437).JeP}catch(e){return null}})();if(!K)throw new Error("renderer class not found");return hookRenderer(new K(o))};
 window.__ptGfxProbe=()=>({renderer:!!renderer,hooked:hookedRenderers,three:!!window.__THREE__});
 const applyScale=r=>{if(!r)return;try{const base=baseRatio.has(r)?baseRatio.get(r):r.getPixelRatio();baseRatio.set(r,base),r.setPixelRatio(base)}catch(e){}};
-const setWireframe=on=>{if(!sceneRef)return;try{sceneRef.traverse((o=>{if(!o||!o.material)return;const list=Array.isArray(o.material)?o.material:[o.material];for(const m of list)if(m&&"wireframe"in m)m.wireframe=on}))}catch(e){}};
+const setWireframe=on=>{if(!sceneRef)return;try{sceneRef.traverse((o=>{if(!o||!o.material)return;const list=Array.isArray(o.material)?o.material:[o.material];for(const m of list)if(m&&"wireframe"in m&&!m.isShaderMaterial)m.wireframe=on}))}catch(e){}};
 /* ---------- off-screen culling, track part batching, idle shadows ---------- */
 // PolyTrack switches three.js frustum culling off on its track parts (each is a static
 // InstancedMesh), on the car and on its other meshes, so every part is drawn every frame, also
@@ -181,7 +181,7 @@ const setWireframe=on=>{if(!sceneRef)return;try{sceneRef.traverse((o=>{if(!o||!o
 // shadow casters. Instanced parts are tested one instance at a time: the visible instances are
 // packed to the front of the instance buffer and the draw count is lowered. Turning the switch
 // off restores every original count and buffer.
-const CULL={planes:new Float32Array(24),shadow:new Float32Array(24),mat:new Float32Array(16),idx:new Int32Array(256),inst:new WeakMap(),geo:new WeakMap(),list:[],baked:[],stats:{total:0,drawn:0,off:0,meshes:0}};
+const CULL={planes:new Float32Array(24),shadow:new Float32Array(24*6),mat:new Float32Array(16),idx:new Int32Array(256),inst:new WeakMap(),geo:new WeakMap(),list:[],baked:[],shcams:[],stats:{total:0,drawn:0,off:0,meshes:0}};
 function cullGeo(g){
 if(!g)return null;
 let s=CULL.geo.get(g);
@@ -199,7 +199,7 @@ for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=P[k*4+r]
 const put=(i,a,b,c,d)=>{const l=Math.hypot(a,b,c);if(!(l>0)||!isFinite(l)||!isFinite(d/l))return false;out[i*4]=a/l,out[i*4+1]=b/l,out[i*4+2]=c/l,out[i*4+3]=d/l;return true};
 return put(0,M[3]+M[0],M[7]+M[4],M[11]+M[8],M[15]+M[12])&&put(1,M[3]-M[0],M[7]-M[4],M[11]-M[8],M[15]-M[12])&&put(2,M[3]+M[1],M[7]+M[5],M[11]+M[9],M[15]+M[13])&&put(3,M[3]-M[1],M[7]-M[5],M[11]-M[9],M[15]-M[13])&&put(4,M[3]+M[2],M[7]+M[6],M[11]+M[10],M[15]+M[14])&&put(5,M[3]-M[2],M[7]-M[6],M[11]-M[10],M[15]-M[14]);
 }
-function cullIn(pl,x,y,z,r){for(let i=0;i<24;i+=4)if(pl[i]*x+pl[i+1]*y+pl[i+2]*z+pl[i+3]<-r)return false;return true}
+function cullIn(pl,x,y,z,r,off){const a=off||0,e=a+24;for(let i=a;i<e;i+=4)if(pl[i]*x+pl[i+1]*y+pl[i+2]*z+pl[i+3]<-r)return false;return true}
 function cullRestore(o){
 const st=CULL.inst.get(o);if(!st)return;
 const im=o.instanceMatrix;
@@ -207,10 +207,10 @@ if(im&&im.array&&st.src){try{if(st.last!==st.n||st.hash!==0){im.array.set(st.src
 st.ready=true;
 if(st.hid){if(o.visible===false)o.visible=true;st.hid=false}
 }
-function cullInstances(o,pl,shOk,sh){
+function cullInstances(o,pl,shN,sh){
 const im=o.instanceMatrix,g=o.geometry;
 if(!im||!im.array||!g||!o.matrixWorld)return;
-if(o.castShadow&&!shOk)return;
+if(o.castShadow&&!shN)return;
 const gs=cullGeo(g);if(!gs)return;
 let st=CULL.inst.get(o);
 if(st&&(st.ver!==im.version||o.count!==st.last))st=null;
@@ -235,7 +235,9 @@ const r0=o0*m0+o4*m1+o8*m2,r1=o1*m0+o5*m1+o9*m2,r2=o2*m0+o6*m1+o10*m2;
 const s0=o0*m4+o4*m5+o8*m6,s1=o1*m4+o5*m5+o9*m6,s2=o2*m4+o6*m5+o10*m6;
 const t0=o0*m8+o4*m9+o8*m10,t1=o1*m8+o5*m9+o9*m10,t2=o2*m8+o6*m9+o10*m10;
 const rad=gr*Math.sqrt(r0*r0+r1*r1+r2*r2+s0*s0+s1*s1+s2*s2+t0*t0+t1*t1+t2*t2);
-if(cullIn(pl,wx,wy,wz,rad)||(o.castShadow&&cullIn(sh,wx,wy,wz,rad))){idx[vc++]=i,hh=Math.imul(hh^i,16777619)}
+let keep=cullIn(pl,wx,wy,wz,rad);
+if(!keep&&o.castShadow&&shN>0)for(let q=0;q<shN;q++)if(cullIn(sh,wx,wy,wz,rad,q*24)){keep=!0;break}
+if(keep){idx[vc++]=i,hh=Math.imul(hh^i,16777619)}
 }
 const S=CULL.stats;S.total+=n;S.drawn+=vc;if(vc===0)S.off++;S.meshes++;
 if(vc===0){
@@ -267,10 +269,10 @@ return;
 }
 if(!cullPlanes(cam,CULL.planes))return;
 const list=CULL.list,baked=CULL.baked;list.length=0;baked.length=0;
-let shCam=null;
+const shcams=CULL.shcams;shcams.length=0;
 scene.traverse((o=>{
 if(!o)return;
-if(o.isLight&&o.castShadow&&o.shadow&&o.shadow.camera&&o.shadow.map){if(!shCam)shCam=o.shadow.camera;return}
+if(o.isLight&&o.castShadow&&o.shadow&&o.shadow.camera&&o.shadow.map){if(shcams.length<6)shcams.push(o.shadow.camera);return}
 if(o.__ptBaked){baked.push(o);return}
 if(o.isInstancedMesh){if(o.matrixAutoUpdate===!1){const st=CULL.inst.get(o);if(o.visible!==!1||(st&&st.hid))list.push(o)}return}
 if(o.isMesh&&!o.isBatchedMesh){
@@ -290,8 +292,9 @@ o.visible=ok;
 o.__ptBakedOff=!ok;
 S.total+=o.__ptBakedN||0;if(ok)S.drawn+=o.__ptBakedN||0;else S.off++;S.meshes++;
 }
-const shOk=!!(shCam&&cullPlanes(shCam,CULL.shadow));
-for(let i=0;i<list.length;i++){try{cullInstances(list[i],CULL.planes,shOk,CULL.shadow)}catch(e){}}
+let shN=0;
+for(let i=0;i<shcams.length;i++){try{if(cullPlanes(shcams[i],CULL.shadow.subarray(shN*24,shN*24+24)))shN++}catch(e){}}
+for(let i=0;i<list.length;i++){try{cullInstances(list[i],CULL.planes,shN,CULL.shadow)}catch(e){}}
 }
 /* ---------- track part batching ---------- */
 // Every track part is its own static InstancedMesh: one draw for the fill and one for the dark
@@ -497,7 +500,7 @@ return ctx;
 function applyBatch(scene){
 if(!scene){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
 let ctx=BATCH.ctx.get(scene);
-if(gfx.batch===!1){
+if(gfx.batch===!1||gfx.wireframe===!0){
 if(ctx){batchDrop(scene,ctx);BATCH.ctx.delete(scene)}
 BATCH.stats.parts=0;BATCH.stats.draws=0;
 return;
@@ -547,7 +550,8 @@ const batchText=()=>{if(gfx.batch===!1)return tr("Off");const b=BATCH.stats;retu
 // and asks for one update only when a shadow light or a shadow caster changed: its world
 // matrix, its count, its geometry or its visibility, or the scene / shadow settings. The same
 // casters at the same places give the same shadow map, so the picture does not change.
-const SH={fb:new Float32Array(16),ib:new Uint32Array(16),scene:null,last:-1,off:!1,en:null,type:null};
+const SH={fb:new Float32Array(16),ib:null,scene:null,last:-1,off:!1,en:null,type:null};
+SH.ib=new Uint32Array(SH.fb.buffer);
 function shadowMix(h,m){const e=m.elements,fb=SH.fb,ib=SH.ib;for(let i=0;i<16;i++)fb[i]=e[i];for(let i=0;i<16;i++)h=Math.imul(h^ib[i],16777619);return h}
 function shadowMixN(h,v){SH.fb[0]=v;return Math.imul(h^SH.ib[0],16777619)}
 function shadowSig(scene){
@@ -559,8 +563,9 @@ h=shadowMix(h,o.matrixWorld);
 if(o.target&&o.target.matrixWorld)h=shadowMix(h,o.target.matrixWorld);
 const sc=o.shadow.camera;
 if(sc&&sc.matrixWorld)h=shadowMix(h,sc.matrixWorld);
+if(sc&&sc.projectionMatrix)h=shadowMix(h,sc.projectionMatrix);
 if(o.shadow.mapSize){h=shadowMixN(h,o.shadow.mapSize.x);h=shadowMixN(h,o.shadow.mapSize.y)}
-h=shadowMixN(h,o.shadow.bias||0);h=shadowMixN(h,o.shadow.normalBias||0);h=shadowMixN(h,o.shadow.radius||0);h=shadowMixN(h,o.shadow.map?1:0);
+h=shadowMixN(h,o.shadow.bias||0);h=shadowMixN(h,o.shadow.normalBias||0);h=shadowMixN(h,o.shadow.radius||0);h=shadowMixN(h,o.shadow.intensity||0);h=shadowMixN(h,o.shadow.map?1:0);
 }else if(o.castShadow&&(o.isMesh||o.isInstancedMesh||o.isLine||o.isPoints)){
 h=shadowMix(h,o.matrixWorld);
 h=shadowMixN(h,o.count||0);
@@ -819,7 +824,7 @@ wrap.appendChild(track),wrap.appendChild(val);
 row.appendChild(el("span","pt-label",label)),row.appendChild(wrap),pane.appendChild(row)}
 const AAMODES=[["game","Game"],["off","Off"],["msaa","MSAA"],["ssaa15","SSAA 1.5\u00d7"],["ssaa2","SSAA 2\u00d7"]];
 let aaStatusEl=null,aaButtons=null;
-function aaPick(){const s=+gfx.scale||1;if("off"===gfx.aa||"msaa"===gfx.aa||"game"===gfx.aa)return gfx.aa;return s>=1.95?"ssaa2":s>=1.4?"ssaa15":"game"}
+function aaPick(){const s=+gfx.scale||1;if("off"===gfx.aa||"msaa"===gfx.aa)return gfx.aa;return s>=1.95?"ssaa2":s>=1.4?"ssaa15":"game"}
 function aaSync(){
 if(!aaStatusEl)return;
 const cur=aaPick(),label={game:tr("game setting"),off:tr("Off").toLowerCase(),msaa:tr("on (forced)"),ssaa15:"SSAA 1.5\u00d7",ssaa2:"SSAA 2\u00d7"};
@@ -831,7 +836,7 @@ ctx=a&&a.antialias?"context MSAA on"+(n?", "+n+"\u00d7":""):"context MSAA off"}}
 {const c="de"===lang?ctx.replace("context MSAA on","Kontext-MSAA an").replace("context MSAA off","Kontext-MSAA aus").replace("no renderer yet","noch kein Renderer"):ctx;aaStatusEl.textContent="PolyMod: "+(label[cur]||cur)+" \u00b7 "+c+" \u00b7 "+tr("game setting")+" "+(window.__ptGameAA===!1?tr("Off").toLowerCase():tr("On").toLowerCase())}}
 function setAA(m){
 gfx.aa=m;
-if("ssaa15"===m)gfx.scale=1.5;else if("ssaa2"===m)gfx.scale=2;
+if("ssaa15"===m)gfx.scale=1.5;else if("ssaa2"===m)gfx.scale=2;else gfx.scale=1;
 saveGfx();
 try{applyScale(renderer)}catch(e){}
 const sr=sliderRefs["Render scale"];sr&&sr.__ptSet&&sr.__ptSet(gfx.scale)
@@ -844,7 +849,7 @@ b.addEventListener("click",(e=>{e.preventDefault(),setAA(pair[0])}));aaButtons[p
 aarow.appendChild(seg);pane.appendChild(aarow);
 aaStatusEl=el("div","pt-hint","");pane.appendChild(aaStatusEl);
 pane.appendChild(el("div","pt-hint","Game keeps PolyTrack's own Antialiasing setting. Off and MSAA change the WebGL context, so they take effect after a restart. SSAA renders at a higher resolution and downsamples immediately; it stacks with MSAA."));
-toggleRow(pane,"Wireframe",()=>gfx.wireframe,(v)=>{gfx.wireframe=v,setWireframe(v)});
+toggleRow(pane,"Wireframe",()=>gfx.wireframe,(v)=>{gfx.wireframe=v,saveGfx(),setWireframe(v)});
 sliderRow(pane,"Render scale",0.5,2,0.05,()=>gfx.scale,(v)=>{gfx.scale=v,applyScale(renderer)});
 sliderRow(pane,"FOV",0.6,1.8,0.05,()=>gfx.fov,(v)=>{gfx.fov=v});
 sliderRow(pane,"Camera distance",0.5,3,0.05,()=>gfx.dist,(v)=>{gfx.dist=v});
@@ -4384,6 +4389,10 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
 
 
 

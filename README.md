@@ -80,7 +80,8 @@ camera. The **Graphics** tab has three switches, all on by default, and none of 
 picture:
 
 - **Cull off-screen** turns culling back on. A mesh is hidden only while its bounding sphere is
-  fully outside the camera view, and a shadow caster stays while it is inside the shadow camera.
+  fully outside the camera view, and a shadow caster stays while it is inside the shadow camera
+  (inside any cascade when the game uses cascaded track shadows).
   Instanced track parts are tested one instance at a time: the visible instances are packed to the
   front of the instance buffer and the draw count is lowered. Turning the switch off restores every
   instance count and buffer.
@@ -90,11 +91,14 @@ picture:
   A race track takes a handful of draws instead of about 90, with the same triangles, vertex
   colours and materials. The game's own part meshes stay untouched (same counts, buffers and
   raycasts) and are hidden; the baked meshes take their place and ignore raycasts. The switch off
-  removes the baked meshes and shows the originals again.
+  removes the baked meshes and shows the originals again. Batching pauses while Wireframe is on,
+  because line drawing of the big baked meshes is slow; Wireframe also skips the sky shader, so the
+  sky stays as it is.
 - **Skip idle shadows** sets the renderer's automatic shadow update off and queues one shadow map
   update only when a shadow-casting light or mesh changes (world matrix, instance count, geometry
   or visibility), or the scene or shadow settings change. While the car and the light stand still
-  the same shadow map is reused.
+  the same shadow map is reused; as soon as the car, the camera or the light moves, the map is
+  redrawn, so the shadows follow.
 
 The Debug tab shows the **Culling** and **Batching** rows (for example `13 meshes hidden · 1104 / 2174
 instances drawn` and `88 parts → 2 draws`), and Copy diagnostics includes all three settings.
