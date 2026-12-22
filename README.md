@@ -72,6 +72,17 @@ files, its physics worker and the self-hosted API keep using the normal `fetch`.
 runs on the official page, where **Private** is the direction that moves the game's reads, onto
 the self-hosted API. A build that names no way in keeps the switch out of the panel.
 
+## Off-screen culling
+
+PolyTrack turns three.js frustum culling off on its track parts (each is a static `InstancedMesh`), on
+the car and on other scene meshes, so every part is drawn every frame, also the ones behind the
+camera. The **Graphics** tab's **Cull off-screen** switch (on by default) turns culling back on
+without changing the picture: a mesh is hidden only while its bounding sphere is fully outside the
+camera view, and a shadow caster stays while it is inside the shadow camera. Instanced track parts
+are tested one instance at a time: the visible instances are packed to the front of the instance
+buffer and the draw count is lowered. Turning the switch off restores every instance count and
+buffer. The Debug tab's **Culling** row shows hidden meshes and drawn instances.
+
 ## How the builds fit together
 
 - `node build_extension.cjs` — fills the track tables (`TRACK_NAMES`, `OFFICIAL`,

@@ -10,7 +10,7 @@ const STORE="ptCamBindings",GFXKEY="ptGfx",HUDKEY="ptHud",CHEATKEY="ptCheats",SL
 const LANGKEY="ptLang";const TOUCH=(function(){try{return("ontouchstart"in window)||(navigator.maxTouchPoints||0)>0||!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches)}catch(e){return!1}})();let lang="de";try{const lv=localStorage.getItem(LANGKEY);if("en"===lv||"de"===lv)lang=lv}catch(e){}
 const bind=Object.assign({},DEFAULTS);
 try{const saved=JSON.parse(localStorage.getItem(STORE)||"null");if(saved&&"object"==typeof saved)for(const k in DEFAULTS)"string"==typeof saved[k]&&saved[k]&&(bind[k]=saved[k])}catch(e){}
-const gfx=Object.assign({scale:1,wireframe:!1,fov:1,dist:1,aa:"game"},(function(){try{const v=JSON.parse(localStorage.getItem(GFXKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
+const gfx=Object.assign({scale:1,wireframe:!1,fov:1,dist:1,aa:"game",cull:!0},(function(){try{const v=JSON.parse(localStorage.getItem(GFXKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const hud=Object.assign({progress:!1,keys:!1,pos:"top"},(function(){try{const v=JSON.parse(localStorage.getItem(HUDKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheat=Object.assign({speed:1,grip:1,others:!1},(function(){try{const v=JSON.parse(localStorage.getItem(CHEATKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheatState=()=>({speed:cheat.speed,grip:cheat.grip,others:!!cheat.others});
@@ -168,7 +168,7 @@ const hookRenderer=r=>{
 if(!r||r.__ptHooked)return r;
 r.__ptHooked=!0;
 const origRender=r.render&&r.render.bind(r),origSet=r.setPixelRatio&&r.setPixelRatio.bind(r);
-if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{applyOrbit()}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
+if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{applyOrbit()}catch(e){}try{applyCull(s,c)}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
 if(origSet)r.setPixelRatio=function(v){baseRatio.set(r,v);if("number"==typeof v&&gfx.scale!==1)v*=gfx.scale;return origSet.call(r,v)};
 renderer=r,hookedRenderers++;
 return r};
@@ -176,6 +176,117 @@ window.__ptHookRenderer=hookRenderer;window.__ptMakeRenderer=function(o){const K
 window.__ptGfxProbe=()=>({renderer:!!renderer,hooked:hookedRenderers,three:!!window.__THREE__});
 const applyScale=r=>{if(!r)return;try{const base=baseRatio.has(r)?baseRatio.get(r):r.getPixelRatio();baseRatio.set(r,base),r.setPixelRatio(base)}catch(e){}};
 const setWireframe=on=>{if(!sceneRef)return;try{sceneRef.traverse((o=>{if(!o||!o.material)return;const list=Array.isArray(o.material)?o.material:[o.material];for(const m of list)if(m&&"wireframe"in m)m.wireframe=on}))}catch(e){}};
+/* ---------- off-screen culling ---------- */
+// PolyTrack switches three.js frustum culling off on its track parts (each is a static
+// InstancedMesh), on the car and on its other meshes, so every part is drawn every frame, also
+// the ones fully behind the camera. This pass turns culling back on without changing the
+// picture: something is hidden only while its bounding sphere is fully outside the camera view.
+// Single meshes use three's own frustum culled flag, which also tests the shadow camera for
+// shadow casters. Instanced track parts are tested one instance at a time: the visible
+// instances are packed to the front of the instance buffer and the draw count is lowered.
+// Turning the switch off restores every original count and buffer.
+const CULL={planes:new Float32Array(24),shadow:new Float32Array(24),mat:new Float32Array(16),idx:new Int32Array(256),inst:new WeakMap(),geo:new WeakMap(),list:[],stats:{total:0,drawn:0,off:0,meshes:0}};
+function cullGeo(g){
+if(!g)return null;
+let s=CULL.geo.get(g);
+if(s!==void 0)return s;
+s=null;
+try{let b=g.boundingSphere;if(!b&&g.computeBoundingSphere){g.computeBoundingSphere();b=g.boundingSphere}if(b&&b.center&&isFinite(b.radius)&&b.radius>0.01)s={x:b.center.x,y:b.center.y,z:b.center.z,r:b.radius}}catch(e){}
+CULL.geo.set(g,s);return s;
+}
+function cullPlanes(cam,out){
+if(!cam||!cam.projectionMatrix||!cam.matrixWorld||!cam.matrixWorldInverse)return false;
+try{if(cam.updateWorldMatrix)cam.updateWorldMatrix(true,false);cam.matrixWorldInverse.copy(cam.matrixWorld).invert()}catch(e){return false}
+const P=cam.projectionMatrix.elements,V=cam.matrixWorldInverse.elements,M=CULL.mat;
+if(!P||!V||P.length<16||V.length<16)return false;
+for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=P[k*4+r]*V[c*4+k];M[c*4+r]=s}
+const put=(i,a,b,c,d)=>{const l=Math.hypot(a,b,c);if(!(l>0)||!isFinite(l)||!isFinite(d/l))return false;out[i*4]=a/l,out[i*4+1]=b/l,out[i*4+2]=c/l,out[i*4+3]=d/l;return true};
+return put(0,M[3]+M[0],M[7]+M[4],M[11]+M[8],M[15]+M[12])&&put(1,M[3]-M[0],M[7]-M[4],M[11]-M[8],M[15]-M[12])&&put(2,M[3]+M[1],M[7]+M[5],M[11]+M[9],M[15]+M[13])&&put(3,M[3]-M[1],M[7]-M[5],M[11]-M[9],M[15]-M[13])&&put(4,M[3]+M[2],M[7]+M[6],M[11]+M[10],M[15]+M[14])&&put(5,M[3]-M[2],M[7]-M[6],M[11]-M[10],M[15]-M[14]);
+}
+function cullIn(pl,x,y,z,r){for(let i=0;i<24;i+=4)if(pl[i]*x+pl[i+1]*y+pl[i+2]*z+pl[i+3]<-r)return false;return true}
+function cullRestore(o){
+const st=CULL.inst.get(o);if(!st)return;
+const im=o.instanceMatrix;
+if(im&&im.array&&st.src){try{if(st.last!==st.n||st.hash!==0){im.array.set(st.src.subarray(0,st.n*16));o.count=st.n;st.last=st.n;st.hash=0;im.needsUpdate=true;st.ver=im.version}}catch(e){}}
+st.ready=true;
+if(st.hid){if(o.visible===false)o.visible=true;st.hid=false}
+}
+function cullInstances(o,pl,shOk,sh){
+const im=o.instanceMatrix,g=o.geometry;
+if(!im||!im.array||!g||!o.matrixWorld)return;
+if(o.castShadow&&!shOk)return;
+const gs=cullGeo(g);if(!gs)return;
+let st=CULL.inst.get(o);
+if(st&&(st.ver!==im.version||o.count!==st.last))st=null;
+if(!st){
+const n=Math.max(0,Math.min(o.count|0,(im.array.length>>4)||0));
+const src=new Float32Array(n*16);src.set(im.array.subarray(0,n*16));
+st={src:src,n:n,ver:im.version,last:n,hash:0,ready:true,hid:false};
+CULL.inst.set(o,st);
+}
+const n=st.n,src=st.src;
+if(n>0){
+const idx=CULL.idx.length>=n?CULL.idx:(CULL.idx=new Int32Array(Math.max(256,n)));
+const cx=gs.x,cy=gs.y,cz=gs.z,gr=gs.r,O=o.matrixWorld.elements;
+const o0=O[0],o1=O[1],o2=O[2],o4=O[4],o5=O[5],o6=O[6],o8=O[8],o9=O[9],o10=O[10],o12=O[12],o13=O[13],o14=O[14];
+let vc=0,hh=2166136261;
+for(let i=0;i<n;i++){
+const b=i<<4;
+const m0=src[b],m1=src[b+1],m2=src[b+2],m4=src[b+4],m5=src[b+5],m6=src[b+6],m8=src[b+8],m9=src[b+9],m10=src[b+10],m12=src[b+12],m13=src[b+13],m14=src[b+14];
+const px=m0*cx+m4*cy+m8*cz+m12,py=m1*cx+m5*cy+m9*cz+m13,pz=m2*cx+m6*cy+m10*cz+m14;
+const wx=o0*px+o4*py+o8*pz+o12,wy=o1*px+o5*py+o9*pz+o13,wz=o2*px+o6*py+o10*pz+o14;
+const r0=o0*m0+o4*m1+o8*m2,r1=o1*m0+o5*m1+o9*m2,r2=o2*m0+o6*m1+o10*m2;
+const s0=o0*m4+o4*m5+o8*m6,s1=o1*m4+o5*m5+o9*m6,s2=o2*m4+o6*m5+o10*m6;
+const t0=o0*m8+o4*m9+o8*m10,t1=o1*m8+o5*m9+o9*m10,t2=o2*m8+o6*m9+o10*m10;
+const rad=gr*Math.sqrt(r0*r0+r1*r1+r2*r2+s0*s0+s1*s1+s2*s2+t0*t0+t1*t1+t2*t2);
+if(cullIn(pl,wx,wy,wz,rad)||(o.castShadow&&cullIn(sh,wx,wy,wz,rad))){idx[vc++]=i,hh=Math.imul(hh^i,16777619)}
+}
+const S=CULL.stats;S.total+=n;S.drawn+=vc;if(vc===0)S.off++;S.meshes++;
+if(vc===0){
+if(st.last!==0||!st.ready){o.count=0;st.last=0;st.hash=0;st.ready=true}
+if(o.visible){o.visible=false;st.hid=true}
+}else if(vc===n){
+if(st.last!==n){im.array.set(src.subarray(0,n*16));o.count=n;st.last=n;st.hash=0;im.needsUpdate=true;st.ver=im.version}
+st.ready=true;
+if(st.hid){o.visible=true;st.hid=false}
+}else{
+hh=hh>>>0;
+if(!st.ready||vc!==st.last||hh!==st.hash){
+const dst=im.array;
+for(let k=0;k<vc;k++){const s=idx[k]<<4,d=k<<4;for(let j=0;j<16;j++)dst[d+j]=src[s+j]}
+o.count=vc;st.last=vc;st.hash=hh;st.ready=true;im.needsUpdate=true;st.ver=im.version}
+if(st.hid){o.visible=true;st.hid=false}
+}
+}else if(st.hid){o.visible=true;st.hid=false}
+}
+const cullText=()=>{if(gfx.cull===!1)return tr("Off");const s=CULL.stats;return s.meshes?(s.off+" "+tr("meshes hidden")+" \u00b7 "+s.drawn+" / "+s.total+" "+tr("instances drawn")):tr("no scene")};
+function applyCull(scene,cam){
+const on=gfx.cull!==!1,S=CULL.stats;
+S.total=0;S.drawn=0;S.off=0;S.meshes=0;
+if(!scene||!cam)return;
+if(!on){
+CULL.list.length=0;
+scene.traverse((o=>{if(!o)return;if(o.__ptFC){try{o.frustumCulled=!1}catch(e){}o.__ptFC=!1}if(o.isInstancedMesh&&CULL.inst.has(o))cullRestore(o)}));
+return;
+}
+if(!cullPlanes(cam,CULL.planes))return;
+const list=CULL.list;list.length=0;
+let shCam=null;
+scene.traverse((o=>{
+if(!o)return;
+if(o.isLight&&o.castShadow&&o.shadow&&o.shadow.camera&&o.shadow.map){if(!shCam)shCam=o.shadow.camera;return}
+if(o.isInstancedMesh){if(o.matrixAutoUpdate===!1){const st=CULL.inst.get(o);if(o.visible!==!1||(st&&st.hid))list.push(o)}return}
+if(o.isMesh&&!o.isBatchedMesh){
+if(o.frustumCulled===!0||o.__ptFC||o.isSkinnedMesh)return;
+if(o.morphTargetInfluences&&o.morphTargetInfluences.length)return;
+const g=o.geometry;if(!g||g.isInstancedBufferGeometry)return;
+if(!cullGeo(g))return;
+try{o.frustumCulled=!0,o.__ptFC=!0}catch(e){}
+}
+}));
+const shOk=!!(shCam&&cullPlanes(shCam,CULL.shadow));
+for(let i=0;i<list.length;i++){try{cullInstances(list[i],CULL.planes,shOk,CULL.shadow)}catch(e){}}
+}
 x.prototype.update=function(e,t,n,i){
 orig.call(this,e,t,n,i);
 camCalls++;
@@ -186,7 +297,7 @@ target.x=t.x,target.y=t.y,target.z=t.z,
 lastCar.x=t.x,lastCar.y=t.y,lastCar.z=t.z,lastCar.t=performance.now(),window.__ptCarPos=function(){return {x:lastCar.x,y:lastCar.y,z:lastCar.z,t:lastCar.t}};
 };
 const target={x:0,y:0,z:0};
-window.__ptCamDbg=()=>({patch:window.__ptCamPatch,yaw:+yaw.toFixed(3),pitch:+pitch.toFixed(3),updateCalls:camCalls,renderer:!!renderer,draws:drawCalls,target:[+target.x.toFixed(2),+target.y.toFixed(2),+target.z.toFixed(2)],cam:camRef&&camRef.position?[+camRef.position.x.toFixed(2),+camRef.position.y.toFixed(2),+camRef.position.z.toFixed(2)]:null});
+window.__ptCamDbg=()=>({patch:window.__ptCamPatch,yaw:+yaw.toFixed(3),pitch:+pitch.toFixed(3),updateCalls:camCalls,renderer:!!renderer,draws:drawCalls,cull:{on:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},target:[+target.x.toFixed(2),+target.y.toFixed(2),+target.z.toFixed(2)],cam:camRef&&camRef.position?[+camRef.position.x.toFixed(2),+camRef.position.y.toFixed(2),+camRef.position.z.toFixed(2)]:null});
 function orbitTarget(){
 if(camCalls)return target;
 const cam=camRef,out={x:0,y:0,z:0};
@@ -385,6 +496,7 @@ toggleRow(pane,"Pressed keys overlay",()=>hud.keys,(v)=>{hud.keys=v,saveHud(),ke
 pane.appendChild(el("div","pt-hint","Progress uses the game's checkpoint counter; it hides outside a race."))
 }
 
+Object.assign(DE,{"Cull off-screen":"Sichtfeld-Ausblendung","Culling":"Sichtfeldprüfung","meshes hidden":"Meshes außerhalb","instances drawn":"Instanzen gezeichnet","no scene":"keine Szene","Hides a track part, car or other mesh only while it is fully outside the camera view; shadow casters stay while they are inside the shadow camera. The picture does not change, the GPU just draws less. Instanced track parts are culled one piece at a time.":"Blendet ein Streckenteil, Auto oder anderes Mesh nur aus, solange es ganz außerhalb des Kamerabilds liegt; Schattenwerfer bleiben sichtbar, solange sie in der Schattenkamera liegen. Das Bild ändert sich nicht, die GPU zeichnet nur weniger. Instanzierte Streckenteile werden einzeln ausgeblendet.","Cull off-screen hides track parts, cars and other meshes only while they are fully outside the camera view, so the picture stays the same. The Debug tab shows how many instances are drawn.":"Sichtfeld-Ausblendung blendet Streckenteile, Autos und andere Meshes nur aus, solange sie ganz außerhalb des Kamerabilds liegen; das Bild bleibt gleich. Der Debug-Tab zeigt, wie viele Instanzen gezeichnet werden."});
 /* ---------- Graphics tab ---------- */
 const sliderRefs={};
 function sliderRow(pane,label,min,max,step,get,set){
@@ -435,6 +547,8 @@ toggleRow(pane,"Wireframe",()=>gfx.wireframe,(v)=>{gfx.wireframe=v,setWireframe(
 sliderRow(pane,"Render scale",0.5,2,0.05,()=>gfx.scale,(v)=>{gfx.scale=v,applyScale(renderer)});
 sliderRow(pane,"FOV",0.6,1.8,0.05,()=>gfx.fov,(v)=>{gfx.fov=v});
 sliderRow(pane,"Camera distance",0.5,3,0.05,()=>gfx.dist,(v)=>{gfx.dist=v});
+toggleRow(pane,"Cull off-screen",()=>gfx.cull!==!1,(v)=>{gfx.cull=v,saveGfx()});
+pane.appendChild(el("div","pt-hint","Hides a track part, car or other mesh only while it is fully outside the camera view; shadow casters stay while they are inside the shadow camera. The picture does not change, the GPU just draws less. Instanced track parts are culled one piece at a time."));
 const row=el("div","pt-row");const info=el("span","pt-meta","");
 const syncInfo=()=>{info.textContent=renderer?(Math.round(drawCalls)+tr(" draws")):tr("no renderer yet")};
 row.appendChild(info);pane.appendChild(row);
@@ -501,15 +615,15 @@ d.draws.textContent=String(drawCalls);
 d.tris.textContent=String(triangles);
 d.car.textContent=lastCar.x.toFixed(1)+", "+lastCar.y.toFixed(1)+", "+lastCar.z.toFixed(1);
 d.cam.textContent=Math.round(yaw*57.2958)+"\u00b0 / "+Math.round(pitch*57.2958)+"\u00b0";
-d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";
+d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";d.cull.textContent=cullText();
 d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");d.model.textContent=window.__ptTrackModel?window.__ptTrackModel.gates+" "+tr("gates")+" \u00b7 "+window.__ptTrackModel.corners+" "+tr("corners"):tr("none");d.aifeat.textContent=aiLiveText();
 }
 function buildDebugTab(pane){
 debugEls={};
-const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"],["aifeat","AI inputs"]];
+const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["cull","Culling"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"],["aifeat","AI inputs"]];
 for(const pair of rows){const row=el("div","pt-row");row.appendChild(el("span","pt-label",pair[1]));const v=el("span","pt-meta","\u2014");debugEls[pair[0]]=v;row.appendChild(v);pane.appendChild(row)}
 const copy=el("button","pt-wide","Copy diagnostics");copy.type="button";
-copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,panel:window.__ptCamPatch,ua:navigator.userAgent};
+copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,cull:{enabled:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},panel:window.__ptCamPatch,ua:navigator.userAgent};
 const text=JSON.stringify(data,null,2);
 try{navigator.clipboard.writeText(text).then((()=>{copy.textContent=tr("Copied")}),(function(){copy.textContent=tr("Copy failed (console)")}))}catch(err){copy.textContent=tr("Copy failed (console)")}
 console.log("[pt debug]",text)}));
@@ -531,6 +645,7 @@ para("Replays \u2014 the runs stored for your profile. \u25b6 loads that run's t
 para("Brain \u2014 the AI driver. Train learns a racing line from the fastest finished run on the selected track's board, then keeps improving by driving whole laps in the game's physics worker. Drive hands your car to the trained driver, and Progress lists every new best run with a \u25b6 button that replays it.");
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
+para("Cull off-screen hides track parts, cars and other meshes only while they are fully outside the camera view, so the picture stays the same. The Debug tab shows how many instances are drawn.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
 para("Slow motion \u2014 slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1\u00d7 is normal speed; 0.50\u00d7, 0.25\u00d7 and 0.10\u00d7 are presets. The Slow motion button and the slow motion key switch it on and off without losing the chosen speed. Reset to 1\u00d7 before a real attempt. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard.");
 para("Debug \u2014 FPS, frame time, draw calls, car position, the track model, the AI's live track/key inputs while an optimize run is going, and Copy diagnostics for bug reports.");
