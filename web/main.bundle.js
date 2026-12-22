@@ -50,12 +50,20 @@ const HISTKEY="pthist_";const trackFilter={on:!0};const curTrack={id:null,at:0,p
 // Track files the game itself fetched, by id. The simulation still needs a file for a community
 // track that was never opened here, so COMMUNITY says where its copy is on the build's origin.
 const trackUrls=Object.create(null);
-const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);try{for(const k of ["Replays","Copy run","Brain","Cheat catcher","Move editor"])tabHooks[k]&&tabHooks[k]()}catch(e){}};
+const TRACK_TABS=["Replays","Copy run","Brain","Cheat catcher","Move editor"];
+// Runs every tab hook that follows the current track, so a missed track change never leaves a tab
+// on the old track.
+const runTrackHooks=()=>{try{for(const k of TRACK_TABS)tabHooks[k]&&tabHooks[k]()}catch(e){}};
+// The current track changes only when the game itself loads a track file or opens a board for the
+// track the player picked. Record reads and the mod's own leaderboard calls name many tracks
+// (the track list reads the record of every card), so they never move the current track.
+const setCurTrack=id=>{if("string"!=typeof id||!id)return;id=id.toLowerCase();if(id===curTrack.id)return;curTrack.id=id,curTrack.at=Date.now();if(drawBusy)return void(curTrack.pending=1);runTrackHooks()};
 function listHistory(){const out=[];try{for(const k of Object.keys(localStorage)){if(0!==k.indexOf(HISTKEY))continue;try{const v=JSON.parse(localStorage.getItem(k)||"null");if(!v||"string"!=typeof v.recording||!v.recording||"number"!=typeof v.frames)continue;out.push({key:k,slot:v.slot|0,kind:"string"==typeof v.kind?v.kind:"default",prefix:"string"==typeof v.prefix?v.prefix:"polytrack_v5_prod_",id:String(v.id||"").toLowerCase(),frames:v.frames,recording:v.recording,at:v.at|0})}catch(e){}}}catch(e){}return out}
 function pruneHistory(){try{const all=listHistory();if(all.length<=160)return;all.sort(((a,b)=>a.at-b.at));for(let i=0;i<all.length-160;i++)try{localStorage.removeItem(all[i].key)}catch(e){}}catch(e){}}
 function archiveRecord(key,val){try{const m=RECORD_RE.exec(key);if(!m||!val)return;const old=localStorage.getItem(key);if(!old||old===val)return;let o=null;try{o=JSON.parse(old)}catch(e){return}if(!o||"string"!=typeof o.recording||!o.recording||"number"!=typeof o.frames)return;const id=m[4].toLowerCase(),at=Date.now();localStorage.setItem(HISTKEY+m[2]+"_"+m[3]+"_"+id+"_"+o.frames+"_"+at,JSON.stringify({slot:Number(m[2]),kind:m[3],prefix:m[1],id:id,frames:o.frames,recording:o.recording,at:at}));pruneHistory()}catch(e){}}
-(function(){try{const SP=Storage.prototype;if(SP.__ptRecHooked)return;SP.__ptRecHooked=1;const si=SP.setItem,gi=SP.getItem;SP.setItem=function(k,v){try{"string"==typeof k&&archiveRecord(k,v)}catch(e){}return si.call(this,k,v)};SP.getItem=function(k){const v=gi.call(this,k);try{if("string"==typeof k){const m=RECORD_RE.exec(k);if(m)setCurTrack(m[4])}}catch(e){}return v}}catch(e){}})();
-(function(){try{const byUrl={};for(const id in OFFICIAL)byUrl[OFFICIAL[id].url]=id;const mark=u=>{try{const raw=String(u),tq=/[?&]trackId=([0-9a-f]{64})/i.exec(raw);if(tq){const uh=/[?&]userTokenHash=([0-9a-f]{64})/i.exec(raw);uh&&(window.__ptUserHash=uh[1]);return setCurTrack(tq[1])}const s=raw.split("?")[0].split("#")[0];if(byUrl[s])return setCurTrack(byUrl[s]);const m=/tracks\/[^?#]*?([0-9a-f]{64})\.track/i.exec(s);if(m)trackUrls[m[1].toLowerCase()]=raw,setCurTrack(m[1])}catch(e){}};const f=window.fetch;if(f&&!f.__ptHooked){const wf=function(i){try{mark("string"==typeof i?i:i&&i.url)}catch(e){}return f.apply(this,arguments)};wf.__ptHooked=1,window.fetch=wf}const op=XMLHttpRequest.prototype.open;if(op&&!op.__ptHooked){const wo=function(m,u){try{mark(u)}catch(e){}return op.apply(this,arguments)};wo.__ptHooked=1,XMLHttpRequest.prototype.open=wo}}catch(e){}})();
+(function(){try{const SP=Storage.prototype;if(SP.__ptRecHooked)return;SP.__ptRecHooked=1;const si=SP.setItem;SP.setItem=function(k,v){try{"string"==typeof k&&archiveRecord(k,v)}catch(e){}return si.call(this,k,v)}}catch(e){}})();
+(function(){try{const byUrl={};for(const id in OFFICIAL)byUrl[OFFICIAL[id].url]=id;const mark=(u,fromFetch)=>{try{const raw=String(u),tq=/[?&]trackId=([0-9a-f]{64})/i.exec(raw);if(tq){const uh=/[?&]userTokenHash=([0-9a-f]{64})/i.exec(raw);uh&&(window.__ptUserHash=uh[1]);if(!fromFetch)return setCurTrack(tq[1])}const s=raw.split("?")[0].split("#")[0];if(byUrl[s])return setCurTrack(byUrl[s]);const m=/tracks\/[^?#]*?([0-9a-f]{64})\.track/i.exec(s);if(m)trackUrls[m[1].toLowerCase()]=raw,setCurTrack(m[1])}catch(e){}};
+const f=window.fetch;if(f&&!f.__ptHooked){const wf=function(i){try{mark("string"==typeof i?i:i&&i.url,1)}catch(e){}return f.apply(this,arguments)};wf.__ptHooked=1,window.fetch=wf}const op=XMLHttpRequest.prototype.open;if(op&&!op.__ptHooked){const wo=function(m,u){try{mark(u)}catch(e){}return op.apply(this,arguments)};wo.__ptHooked=1,XMLHttpRequest.prototype.open=wo}}catch(e){}})();
 /* ---------- the menu/loading wordmark becomes the mod's name ---------- */
 // The logo is one 1000x200 image, and the game fades its loading screen in once that image has
 // loaded, so the image stays in the page (invisible and empty) and the name is drawn in the
@@ -330,7 +338,7 @@ row.appendChild(top);
 row.appendChild(el("div","pt-rmeta",profileName(it.prefix,it.slot)+" \u00b7 "+it.kind+" \u00b7 "+fmtSize(it.size)+(it.best?"":tr(" older run"))));
 row.title=it.name+"\n"+it.id;
 list.appendChild(row)} };
-const draw=()=>{drawBusy++;try{paint()}catch(e){}finally{drawBusy--}curTrack.pending&&(curTrack.pending=0,setTimeout(draw,0))};
+const draw=()=>{drawBusy++;try{paint()}catch(e){}finally{drawBusy--}curTrack.pending&&(curTrack.pending=0,setTimeout(runTrackHooks,0))};
 tabHooks.Replays=draw;
 rfr.addEventListener("click",(e=>{e.preventDefault(),draw()}));
 filt.addEventListener("click",(e=>{e.preventDefault(),trackFilter.on=!trackFilter.on,draw()}));
@@ -3952,6 +3960,8 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
 
 
 
