@@ -82,18 +82,21 @@ picture:
 - **Cull off-screen** turns culling back on. A mesh is hidden only while its bounding sphere is
   fully outside the camera view, and a shadow caster stays while it is inside the shadow camera
   (inside any cascade when the game uses cascaded track shadows).
-  Instanced track parts are tested one instance at a time: the visible instances are packed to the
-  front of the instance buffer and the draw count is lowered. Turning the switch off restores every
-  instance count and buffer.
+  Instanced track parts are tested as a whole first: a part fully outside the view is hidden at
+  once, a part fully in view is left alone, and only a part that crosses the screen edge tests its
+  instances one by one (with cached world spheres) and packs the visible ones to the front of the
+  instance buffer. Turning the switch off restores every instance count and buffer.
 - **Batch track parts** copies the static track parts into a few plain meshes: the vertices of
   every instance go into one world-space buffer per material setup (the fill parts and the dark
   ground shadows), split into a few spatial chunks whose bounding spheres the culling above tests.
   A race track takes a handful of draws instead of about 90, with the same triangles, vertex
   colours and materials. The game's own part meshes stay untouched (same counts, buffers and
   raycasts) and are hidden; the baked meshes take their place and ignore raycasts. The switch off
-  removes the baked meshes and shows the originals again. Batching pauses while Wireframe is on,
-  because line drawing of the big baked meshes is slow; Wireframe also skips the sky shader, so the
-  sky stays as it is.
+  removes the baked meshes and shows the originals again. A track with more vertices than the
+  memory cap is not baked; the mod remembers that until the parts change, so a very big community
+  track does not cost extra work every frame. Batching pauses while Wireframe is on, because line
+  drawing of the big baked meshes is slow; Wireframe also skips the sky shader, so the sky stays as
+  it is.
 - **Skip idle shadows** sets the renderer's automatic shadow update off and queues one shadow map
   update only when a shadow-casting light or mesh changes (world matrix, instance count, geometry
   or visibility), or the scene or shadow settings change. While the car and the light stand still

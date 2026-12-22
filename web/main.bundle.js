@@ -200,6 +200,9 @@ const put=(i,a,b,c,d)=>{const l=Math.hypot(a,b,c);if(!(l>0)||!isFinite(l)||!isFi
 return put(0,M[3]+M[0],M[7]+M[4],M[11]+M[8],M[15]+M[12])&&put(1,M[3]-M[0],M[7]-M[4],M[11]-M[8],M[15]-M[12])&&put(2,M[3]+M[1],M[7]+M[5],M[11]+M[9],M[15]+M[13])&&put(3,M[3]-M[1],M[7]-M[5],M[11]-M[9],M[15]-M[13])&&put(4,M[3]+M[2],M[7]+M[6],M[11]+M[10],M[15]+M[14])&&put(5,M[3]-M[2],M[7]-M[6],M[11]-M[10],M[15]-M[14]);
 }
 function cullIn(pl,x,y,z,r,off){const a=off||0,e=a+24;for(let i=a;i<e;i+=4)if(pl[i]*x+pl[i+1]*y+pl[i+2]*z+pl[i+3]<-r)return false;return true}
+function cullInside(pl,x,y,z,r,off){const a=off||0,e=a+24;for(let i=a;i<e;i+=4)if(pl[i]*x+pl[i+1]*y+pl[i+2]*z+pl[i+3]<r)return false;return true}
+function cullShIn(sh,n,x,y,z,r){for(let q=0;q<n;q++)if(cullIn(sh,x,y,z,r,q*24))return true;return false}
+function cullShInside(sh,n,x,y,z,r){for(let q=0;q<n;q++)if(cullInside(sh,x,y,z,r,q*24))return true;return false}
 function cullRestore(o){
 const st=CULL.inst.get(o);if(!st)return;
 const im=o.instanceMatrix;
@@ -207,25 +210,34 @@ if(im&&im.array&&st.src){try{if(st.last!==st.n||st.hash!==0){im.array.set(st.src
 st.ready=true;
 if(st.hid){if(o.visible===false)o.visible=true;st.hid=false}
 }
+// One part is often spread over the whole track, so a part is first tested as a whole with one
+// bounding sphere: fully outside -> every instance is hidden at once, fully in view -> nothing
+// is touched. Only a part that crosses the screen edge tests its instances one by one, and that
+// with cached world spheres, so the cost per frame stays small also on very big community tracks.
 function cullInstances(o,pl,shN,sh){
 const im=o.instanceMatrix,g=o.geometry;
 if(!im||!im.array||!g||!o.matrixWorld)return;
-if(o.castShadow&&!shN)return;
+const cast=o.castShadow===!0;
+if(cast&&!shN)return;
 const gs=cullGeo(g);if(!gs)return;
 let st=CULL.inst.get(o);
 if(st&&(st.ver!==im.version||o.count!==st.last))st=null;
 if(!st){
 const n=Math.max(0,Math.min(o.count|0,(im.array.length>>4)||0));
 const src=new Float32Array(n*16);src.set(im.array.subarray(0,n*16));
-st={src:src,n:n,ver:im.version,last:n,hash:0,ready:true,hid:false};
+st={src:src,n:n,ver:im.version,last:n,hash:0,ready:true,hid:false,ws:null,wsVer:-1,mw:new Float32Array(16),box:null};
 CULL.inst.set(o,st);
 }
-const n=st.n,src=st.src;
-if(n>0){
-const idx=CULL.idx.length>=n?CULL.idx:(CULL.idx=new Int32Array(Math.max(256,n)));
-const cx=gs.x,cy=gs.y,cz=gs.z,gr=gs.r,O=o.matrixWorld.elements;
+const n=st.n,src=st.src,S=CULL.stats;
+if(!(n>0)){if(st.hid){o.visible=true;st.hid=false}return}
+const O=o.matrixWorld.elements;
+let sameWs=st.wsVer===st.ver&&st.ws!==null&&st.ws.length===n*4;
+if(sameWs)for(let k=0;k<16;k++)if(st.mw[k]!==O[k]){sameWs=!1;break}
+if(!sameWs){
+const ws=sameWs||(st.ws&&st.ws.length===n*4)?st.ws:new Float32Array(n*4);
+const cx=gs.x,cy=gs.y,cz=gs.z,gr=gs.r;
 const o0=O[0],o1=O[1],o2=O[2],o4=O[4],o5=O[5],o6=O[6],o8=O[8],o9=O[9],o10=O[10],o12=O[12],o13=O[13],o14=O[14];
-let vc=0,hh=2166136261;
+let mnx=Infinity,mny=Infinity,mnz=Infinity,mxx=-Infinity,mxy=-Infinity,mxz=-Infinity;
 for(let i=0;i<n;i++){
 const b=i<<4;
 const m0=src[b],m1=src[b+1],m2=src[b+2],m4=src[b+4],m5=src[b+5],m6=src[b+6],m8=src[b+8],m9=src[b+9],m10=src[b+10],m12=src[b+12],m13=src[b+13],m14=src[b+14];
@@ -235,18 +247,42 @@ const r0=o0*m0+o4*m1+o8*m2,r1=o1*m0+o5*m1+o9*m2,r2=o2*m0+o6*m1+o10*m2;
 const s0=o0*m4+o4*m5+o8*m6,s1=o1*m4+o5*m5+o9*m6,s2=o2*m4+o6*m5+o10*m6;
 const t0=o0*m8+o4*m9+o8*m10,t1=o1*m8+o5*m9+o9*m10,t2=o2*m8+o6*m9+o10*m10;
 const rad=gr*Math.sqrt(r0*r0+r1*r1+r2*r2+s0*s0+s1*s1+s2*s2+t0*t0+t1*t1+t2*t2);
+const q=i<<2;ws[q]=wx;ws[q+1]=wy;ws[q+2]=wz;ws[q+3]=rad;
+if(wx-rad<mnx)mnx=wx-rad;if(wx+rad>mxx)mxx=wx+rad;
+if(wy-rad<mny)mny=wy-rad;if(wy+rad>mxy)mxy=wy+rad;
+if(wz-rad<mnz)mnz=wz-rad;if(wz+rad>mxz)mxz=wz+rad;
+}
+let bx=(mnx+mxx)/2,by=(mny+mxy)/2,bz=(mnz+mxz)/2,br=0;
+for(let i=0;i<n;i++){const q=i<<2;const dx=ws[q]-bx,dy=ws[q+1]-by,dz=ws[q+2]-bz;const d=Math.sqrt(dx*dx+dy*dy+dz*dz)+ws[q+3];if(d>br)br=d}
+st.ws=ws;st.box=[bx,by,bz,br];st.wsVer=st.ver;
+for(let k=0;k<16;k++)st.mw[k]=O[k];
+}
+const ws=st.ws,box=st.box,bx=box[0],by=box[1],bz=box[2],br=box[3];
+const keepAll=()=>{
+if(st.last!==n||st.hash!==0||!st.ready){im.array.set(src.subarray(0,n*16));o.count=n;st.last=n;st.hash=0;st.ready=true;im.needsUpdate=true;st.ver=im.version}
+S.total+=n;S.drawn+=n;S.meshes++;
+if(st.hid){o.visible=true;st.hid=false}
+};
+if(cullInside(pl,bx,by,bz,br)||(cast&&shN>0&&cullShInside(sh,shN,bx,by,bz,br))){keepAll();return}
+if(!cullIn(pl,bx,by,bz,br)&&!(cast&&shN>0&&cullShIn(sh,shN,bx,by,bz,br))){
+S.total+=n;S.off++;S.meshes++;
+if(st.last!==0||!st.ready){o.count=0;st.last=0;st.hash=0;st.ready=true}
+if(o.visible){o.visible=false;st.hid=true}
+return;
+}
+const idx=CULL.idx.length>=n?CULL.idx:(CULL.idx=new Int32Array(Math.max(256,n)));
+let vc=0,hh=2166136261;
+for(let i=0;i<n;i++){
+const q=i<<2;const wx=ws[q],wy=ws[q+1],wz=ws[q+2],rad=ws[q+3];
 let keep=cullIn(pl,wx,wy,wz,rad);
-if(!keep&&o.castShadow&&shN>0)for(let q=0;q<shN;q++)if(cullIn(sh,wx,wy,wz,rad,q*24)){keep=!0;break}
+if(!keep&&cast&&shN>0)keep=cullShIn(sh,shN,wx,wy,wz,rad);
 if(keep){idx[vc++]=i,hh=Math.imul(hh^i,16777619)}
 }
-const S=CULL.stats;S.total+=n;S.drawn+=vc;if(vc===0)S.off++;S.meshes++;
+if(vc===n){keepAll();return}
+S.total+=n;S.drawn+=vc;if(vc===0)S.off++;S.meshes++;
 if(vc===0){
 if(st.last!==0||!st.ready){o.count=0;st.last=0;st.hash=0;st.ready=true}
 if(o.visible){o.visible=false;st.hid=true}
-}else if(vc===n){
-if(st.last!==n){im.array.set(src.subarray(0,n*16));o.count=n;st.last=n;st.hash=0;im.needsUpdate=true;st.ver=im.version}
-st.ready=true;
-if(st.hid){o.visible=true;st.hid=false}
 }else{
 hh=hh>>>0;
 if(!st.ready||vc!==st.last||hh!==st.hash){
@@ -255,7 +291,6 @@ for(let k=0;k<vc;k++){const s=idx[k]<<4,d=k<<4;for(let j=0;j<16;j++)dst[d+j]=src
 o.count=vc;st.last=vc;st.hash=hh;st.ready=true;im.needsUpdate=true;st.ver=im.version}
 if(st.hid){o.visible=true;st.hid=false}
 }
-}else if(st.hid){o.visible=true;st.hid=false}
 }
 const cullText=()=>{if(gfx.cull===!1)return tr("Off");const s=CULL.stats;return s.meshes?(s.off+" "+tr("meshes hidden")+" \u00b7 "+s.drawn+" / "+s.total+" "+tr("instances drawn")):tr("no scene")};
 function applyCull(scene,cam){
@@ -306,7 +341,7 @@ for(let i=0;i<list.length;i++){try{cullInstances(list[i],CULL.planes,shN,CULL.sh
 // The game's own part meshes stay untouched (same counts, buffers and raycasts) and are hidden;
 // the baked meshes take their place and ignore raycasts. Turning the switch off removes the
 // baked meshes and shows the originals again.
-const BATCH={ctx:new WeakMap(),tmp:[],base:new WeakMap(),stats:{parts:0,draws:0},maxVerts:1500000,bw:new Float64Array(16)};
+const BATCH={ctx:new WeakMap(),skip:new WeakMap(),tmp:[],base:new WeakMap(),stats:{parts:0,draws:0},maxVerts:1500000,bw:new Float64Array(16)};
 const batchLive=m=>{if(m.__ptBHid)return true;const st=CULL.inst.get(m);return m.visible!==!1||!!(st&&st.hid)};
 function batchMatBase(m){
 let k=BATCH.base.get(m);if(k!==void 0)return k;
@@ -374,11 +409,21 @@ go(idx);return out;
 function batchBaked(scene,origs,layout,mat){
 const first=origs[0],GC=batchGeoCtor(first.geometry),MC=batchMeshCtor(first);
 if(!GC||!MC)return null;
-const gsMemo=new Map(),centers=[];
+const gsMemo=new Map(),gvMemo=new Map(),live=[];
+let totalV=0,totalI=0;
 for(const m of origs){
 if(!batchLive(m))continue;
 const cnt=Math.min(m.count|0,(m.instanceMatrix.array.length>>4)||0);
 if(cnt<=0)continue;
+const g=m.geometry;let n=gvMemo.get(g);if(n===void 0){n={v:g.attributes.position.count|0,i:g.index.count|0};gvMemo.set(g,n)}
+totalV+=n.v*cnt;totalI+=n.i*cnt;
+if(totalV>BATCH.maxVerts)return null;
+live.push([m,cnt]);
+}
+if(!live.length)return null;
+const centers=[];
+for(const e of live){
+const m=e[0],cnt=e[1];
 let gs=gsMemo.get(m.geometry);if(gs===void 0){gs=cullGeo(m.geometry);gsMemo.set(m.geometry,gs)}
 for(let i=0;i<cnt;i++){
 const W=BATCH.bw;batchW(m,i,W);
@@ -388,10 +433,6 @@ centers.push({m:m,i:i,x:x,y:y,z:z});
 }
 }
 if(centers.length<2)return null;
-let totalV=0,totalI=0;
-const gvMemo=new Map();
-for(const c of centers){const g=c.m.geometry;let n=gvMemo.get(g);if(n===void 0){n={v:g.attributes.position.count|0,i:g.index.count|0};gvMemo.set(g,n)}totalV+=n.v;totalI+=n.i}
-if(totalV>BATCH.maxVerts)return null;
 const buckets=batchSplit(centers,200),baked=[];
 const hasNor=!!(layout&1),hasCol=!!(layout&2);
 for(const bucket of buckets){
@@ -497,11 +538,23 @@ e.cnt=Math.min(o.count|0,(o.instanceMatrix.array.length>>4)||0);e.ver=o.instance
 BATCH.stats.parts=parts;BATCH.stats.draws=draws;
 return ctx;
 }
+// A track that is too big to bake (more vertices than the memory cap) or cannot be baked for
+// another reason is remembered together with its part list, so the mod does not try to bake it
+// again every frame. A changed part list or new part data clears that note and tries once more.
+function batchSkipRec(cur){
+const n=cur.length,rec={n:n,m:cur.slice(),g:new Array(n),t:new Array(n),i:new Array(n),w:new Int32Array(n)};
+for(let k=0;k<n;k++){const m=cur[k];rec.g[k]=m.geometry;rec.t[k]=m.material;rec.i[k]=m.instanceMatrix;const mat=m.material;rec.w[k]=(mat&&mat.wireframe?1:0)|(m.castShadow?2:0)|(m.receiveShadow?4:0)}
+return rec}
+function batchSkipSame(rec,cur){
+if(!rec||rec.n!==cur.length)return false;
+for(let k=0;k<cur.length;k++){const m=cur[k];if(rec.m[k]!==m||rec.g[k]!==m.geometry||rec.t[k]!==m.material||rec.i[k]!==m.instanceMatrix)return false;const mat=m.material;const w=(mat&&mat.wireframe?1:0)|(m.castShadow?2:0)|(m.receiveShadow?4:0);if(w!==rec.w[k])return false}
+return true}
 function applyBatch(scene){
 if(!scene){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
 let ctx=BATCH.ctx.get(scene);
 if(gfx.batch===!1||gfx.wireframe===!0){
 if(ctx){batchDrop(scene,ctx);BATCH.ctx.delete(scene)}
+BATCH.skip.delete(scene);
 BATCH.stats.parts=0;BATCH.stats.draws=0;
 return;
 }
@@ -509,16 +562,20 @@ try{scene.updateMatrixWorld()}catch(e){}
 const cur=BATCH.tmp;cur.length=0;
 scene.traverse((o=>{if(batchCand(o,scene))cur.push(o)}));
 if(!ctx){
+const sk=BATCH.skip.get(scene);
+if(sk&&batchSkipSame(sk,cur)){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
+if(sk)BATCH.skip.delete(scene);
 if(cur.length<2){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
 ctx=batchBuild(scene,cur.slice());
 if(ctx)BATCH.ctx.set(scene,ctx);
+else BATCH.skip.set(scene,batchSkipRec(cur));
 return;
 }
 let same=cur.length===ctx.cands.length;
 if(same)for(let i=0;i<cur.length;i++)if(cur[i]!==ctx.cands[i]){same=!1;break}
 if(!same){
 batchDrop(scene,ctx);BATCH.ctx.delete(scene);BATCH.stats.parts=0;BATCH.stats.draws=0;
-if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx)}
+if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx);else BATCH.skip.set(scene,batchSkipRec(cur))}
 return;
 }
 let rebuild=!1;
@@ -540,7 +597,7 @@ if(rebuild)break;
 }
 if(rebuild){
 batchDrop(scene,ctx);BATCH.ctx.delete(scene);BATCH.stats.parts=0;BATCH.stats.draws=0;
-if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx)}
+if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx);else BATCH.skip.set(scene,batchSkipRec(cur))}
 }
 }
 const batchText=()=>{if(gfx.batch===!1)return tr("Off");const b=BATCH.stats;return b.draws?(b.parts+" "+tr("parts")+" \u2192 "+b.draws+" "+tr("draws")):tr("no scene")};
@@ -4389,6 +4446,10 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
 
 
 
