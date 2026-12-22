@@ -72,16 +72,32 @@ files, its physics worker and the self-hosted API keep using the normal `fetch`.
 runs on the official page, where **Private** is the direction that moves the game's reads, onto
 the self-hosted API. A build that names no way in keeps the switch out of the panel.
 
-## Off-screen culling
+## Off-screen culling, part batching and idle shadows
 
 PolyTrack turns three.js frustum culling off on its track parts (each is a static `InstancedMesh`), on
 the car and on other scene meshes, so every part is drawn every frame, also the ones behind the
-camera. The **Graphics** tab's **Cull off-screen** switch (on by default) turns culling back on
-without changing the picture: a mesh is hidden only while its bounding sphere is fully outside the
-camera view, and a shadow caster stays while it is inside the shadow camera. Instanced track parts
-are tested one instance at a time: the visible instances are packed to the front of the instance
-buffer and the draw count is lowered. Turning the switch off restores every instance count and
-buffer. The Debug tab's **Culling** row shows hidden meshes and drawn instances.
+camera. The **Graphics** tab has three switches, all on by default, and none of them changes the
+picture:
+
+- **Cull off-screen** turns culling back on. A mesh is hidden only while its bounding sphere is
+  fully outside the camera view, and a shadow caster stays while it is inside the shadow camera.
+  Instanced track parts are tested one instance at a time: the visible instances are packed to the
+  front of the instance buffer and the draw count is lowered. Turning the switch off restores every
+  instance count and buffer.
+- **Batch track parts** copies the static track parts into a few plain meshes: the vertices of
+  every instance go into one world-space buffer per material setup (the fill parts and the dark
+  ground shadows), split into a few spatial chunks whose bounding spheres the culling above tests.
+  A race track takes a handful of draws instead of about 90, with the same triangles, vertex
+  colours and materials. The game's own part meshes stay untouched (same counts, buffers and
+  raycasts) and are hidden; the baked meshes take their place and ignore raycasts. The switch off
+  removes the baked meshes and shows the originals again.
+- **Skip idle shadows** sets the renderer's automatic shadow update off and queues one shadow map
+  update only when a shadow-casting light or mesh changes (world matrix, instance count, geometry
+  or visibility), or the scene or shadow settings change. While the car and the light stand still
+  the same shadow map is reused.
+
+The Debug tab shows the **Culling** and **Batching** rows (for example `13 meshes hidden · 1104 / 2174
+instances drawn` and `88 parts → 2 draws`), and Copy diagnostics includes all three settings.
 
 ## How the builds fit together
 

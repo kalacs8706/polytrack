@@ -6,7 +6,7 @@ const STORE="ptCamBindings",GFXKEY="ptGfx",HUDKEY="ptHud",CHEATKEY="ptCheats",SL
 const LANGKEY="ptLang";const TOUCH=(function(){try{return("ontouchstart"in window)||(navigator.maxTouchPoints||0)>0||!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches)}catch(e){return!1}})();let lang="de";try{const lv=localStorage.getItem(LANGKEY);if("en"===lv||"de"===lv)lang=lv}catch(e){}
 const bind=Object.assign({},DEFAULTS);
 try{const saved=JSON.parse(localStorage.getItem(STORE)||"null");if(saved&&"object"==typeof saved)for(const k in DEFAULTS)"string"==typeof saved[k]&&saved[k]&&(bind[k]=saved[k])}catch(e){}
-const gfx=Object.assign({scale:1,wireframe:!1,fov:1,dist:1,aa:"game",cull:!0},(function(){try{const v=JSON.parse(localStorage.getItem(GFXKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
+const gfx=Object.assign({scale:1,wireframe:!1,fov:1,dist:1,aa:"game",cull:!0,batch:!0,idleShadow:!0},(function(){try{const v=JSON.parse(localStorage.getItem(GFXKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const hud=Object.assign({progress:!1,keys:!1,pos:"top"},(function(){try{const v=JSON.parse(localStorage.getItem(HUDKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheat=Object.assign({speed:1,grip:1,others:!1},(function(){try{const v=JSON.parse(localStorage.getItem(CHEATKEY)||"null");return v&&"object"==typeof v?v:{}}catch(e){return{}}})());
 const cheatState=()=>({speed:cheat.speed,grip:cheat.grip,others:!!cheat.others});
@@ -164,7 +164,7 @@ const hookRenderer=r=>{
 if(!r||r.__ptHooked)return r;
 r.__ptHooked=!0;
 const origRender=r.render&&r.render.bind(r),origSet=r.setPixelRatio&&r.setPixelRatio.bind(r);
-if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{applyOrbit()}catch(e){}try{applyCull(s,c)}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
+if(origRender)r.render=function(s,c){renderer=r,sceneRef=s,camRef=c;try{applyOrbit()}catch(e){}try{applyBatch(s)}catch(e){}try{applyCull(s,c)}catch(e){}try{applyIdleShadow(s,r)}catch(e){}const out=origRender.apply(r,arguments);try{drawCalls=r.info.render.calls,triangles=r.info.render.triangles}catch(e){}return out};
 if(origSet)r.setPixelRatio=function(v){baseRatio.set(r,v);if("number"==typeof v&&gfx.scale!==1)v*=gfx.scale;return origSet.call(r,v)};
 renderer=r,hookedRenderers++;
 return r};
@@ -172,16 +172,16 @@ window.__ptMakeRenderer=function(o){const K=(function(){try{return n(9437).JeP}c
 window.__ptGfxProbe=()=>({renderer:!!renderer,hooked:hookedRenderers,three:!!window.__THREE__});
 const applyScale=r=>{if(!r)return;try{const base=baseRatio.has(r)?baseRatio.get(r):r.getPixelRatio();baseRatio.set(r,base),r.setPixelRatio(base)}catch(e){}};
 const setWireframe=on=>{if(!sceneRef)return;try{sceneRef.traverse((o=>{if(!o||!o.material)return;const list=Array.isArray(o.material)?o.material:[o.material];for(const m of list)if(m&&"wireframe"in m)m.wireframe=on}))}catch(e){}};
-/* ---------- off-screen culling ---------- */
+/* ---------- off-screen culling, track part batching, idle shadows ---------- */
 // PolyTrack switches three.js frustum culling off on its track parts (each is a static
 // InstancedMesh), on the car and on its other meshes, so every part is drawn every frame, also
 // the ones fully behind the camera. This pass turns culling back on without changing the
 // picture: something is hidden only while its bounding sphere is fully outside the camera view.
 // Single meshes use three's own frustum culled flag, which also tests the shadow camera for
-// shadow casters. Instanced track parts are tested one instance at a time: the visible
-// instances are packed to the front of the instance buffer and the draw count is lowered.
-// Turning the switch off restores every original count and buffer.
-const CULL={planes:new Float32Array(24),shadow:new Float32Array(24),mat:new Float32Array(16),idx:new Int32Array(256),inst:new WeakMap(),geo:new WeakMap(),list:[],stats:{total:0,drawn:0,off:0,meshes:0}};
+// shadow casters. Instanced parts are tested one instance at a time: the visible instances are
+// packed to the front of the instance buffer and the draw count is lowered. Turning the switch
+// off restores every original count and buffer.
+const CULL={planes:new Float32Array(24),shadow:new Float32Array(24),mat:new Float32Array(16),idx:new Int32Array(256),inst:new WeakMap(),geo:new WeakMap(),list:[],baked:[],stats:{total:0,drawn:0,off:0,meshes:0}};
 function cullGeo(g){
 if(!g)return null;
 let s=CULL.geo.get(g);
@@ -262,15 +262,16 @@ S.total=0;S.drawn=0;S.off=0;S.meshes=0;
 if(!scene||!cam)return;
 if(!on){
 CULL.list.length=0;
-scene.traverse((o=>{if(!o)return;if(o.__ptFC){try{o.frustumCulled=!1}catch(e){}o.__ptFC=!1}if(o.isInstancedMesh&&CULL.inst.has(o))cullRestore(o)}));
+scene.traverse((o=>{if(!o)return;if(o.__ptFC){try{o.frustumCulled=!1}catch(e){}o.__ptFC=!1}if(o.__ptBaked){if(o.visible!==!0)o.visible=!0;o.__ptBakedOff=!1}else if(o.isInstancedMesh&&CULL.inst.has(o))cullRestore(o)}));
 return;
 }
 if(!cullPlanes(cam,CULL.planes))return;
-const list=CULL.list;list.length=0;
+const list=CULL.list,baked=CULL.baked;list.length=0;baked.length=0;
 let shCam=null;
 scene.traverse((o=>{
 if(!o)return;
 if(o.isLight&&o.castShadow&&o.shadow&&o.shadow.camera&&o.shadow.map){if(!shCam)shCam=o.shadow.camera;return}
+if(o.__ptBaked){baked.push(o);return}
 if(o.isInstancedMesh){if(o.matrixAutoUpdate===!1){const st=CULL.inst.get(o);if(o.visible!==!1||(st&&st.hid))list.push(o)}return}
 if(o.isMesh&&!o.isBatchedMesh){
 if(o.frustumCulled===!0||o.__ptFC||o.isSkinnedMesh)return;
@@ -280,8 +281,311 @@ if(!cullGeo(g))return;
 try{o.frustumCulled=!0,o.__ptFC=!0}catch(e){}
 }
 }));
+const pl=CULL.planes;
+for(let i=0;i<baked.length;i++){
+const o=baked[i],bs=o.geometry.boundingSphere;
+if(!bs||!bs.center)continue;
+const ok=cullIn(pl,bs.center.x,bs.center.y,bs.center.z,bs.radius||0);
+o.visible=ok;
+o.__ptBakedOff=!ok;
+S.total+=o.__ptBakedN||0;if(ok)S.drawn+=o.__ptBakedN||0;else S.off++;S.meshes++;
+}
 const shOk=!!(shCam&&cullPlanes(shCam,CULL.shadow));
 for(let i=0;i<list.length;i++){try{cullInstances(list[i],CULL.planes,shOk,CULL.shadow)}catch(e){}}
+}
+/* ---------- track part batching ---------- */
+// Every track part is its own static InstancedMesh: one draw for the fill and one for the dark
+// ground shadow, so a race scene has about 90 draw calls for the track alone. Batching copies
+// the static track parts into a few plain meshes: every instance's vertices are moved to their
+// world places in one buffer per material setup (fill, shadow), split into a few spatial chunks
+// so the culling above can still skip the chunks that are fully off-screen. The picture stays
+// the same: the same triangles with the same vertex colours and materials at the same places.
+// The game's own part meshes stay untouched (same counts, buffers and raycasts) and are hidden;
+// the baked meshes take their place and ignore raycasts. Turning the switch off removes the
+// baked meshes and shows the originals again.
+const BATCH={ctx:new WeakMap(),tmp:[],base:new WeakMap(),stats:{parts:0,draws:0},maxVerts:1500000,bw:new Float64Array(16)};
+const batchLive=m=>{if(m.__ptBHid)return true;const st=CULL.inst.get(m);return m.visible!==!1||!!(st&&st.hid)};
+function batchMatBase(m){
+let k=BATCH.base.get(m);if(k!==void 0)return k;
+try{k=[m.type,m.color?m.color.getHexString():"",+m.opacity,m.depthWrite?1:0,m.depthTest?1:0,m.side|0,m.blending|0,m.vertexColors?1:0,m.fog?1:0,m.toneMapped?1:0,+m.alphaTest,m.flatShading?1:0,m.premultipliedAlpha?1:0,m.dithering?1:0].join("|")}catch(e){k="?"}
+BATCH.base.set(m,k);return k;
+}
+function batchMeshCtor(m){
+let p=Object.getPrototypeOf(m),n=0;
+while(p&&n++<10){if(Object.prototype.hasOwnProperty.call(p,"raycast")&&!Object.prototype.hasOwnProperty.call(p,"setMatrixAt"))return p.constructor;p=Object.getPrototypeOf(p)}
+return null;
+}
+function batchGeoCtor(g){
+let p=Object.getPrototypeOf(g),n=0;
+while(p&&n++<8){if(Object.prototype.hasOwnProperty.call(p,"setAttribute")&&Object.prototype.hasOwnProperty.call(p,"setIndex"))return p.constructor;p=Object.getPrototypeOf(p)}
+return null;
+}
+function batchLayout(o){
+const g=o.geometry,m=o.material;
+if(!g||!m||Array.isArray(m))return null;
+if(o.castShadow)return null;
+if(!(m.isMeshLambertMaterial||m.isMeshBasicMaterial))return null;
+if(m.transparent===!0||m.depthTest===!1)return null;
+if(m.map||m.alphaMap||m.lightMap||m.aoMap||m.emissiveMap||m.bumpMap||m.normalMap||m.displacementMap||m.roughnessMap||m.metalnessMap||m.specularMap||m.envMap)return null;
+if(m.alphaTest>0)return null;
+if(g.morphAttributes&&Object.keys(g.morphAttributes).length)return null;
+const pos=g.attributes&&g.attributes.position;
+if(!pos||!g.index)return null;
+if(pos.itemSize!==3||!(pos.array instanceof Float32Array)||pos.isInterleavedBufferAttribute)return null;
+const ic=g.index.array;if(!(ic instanceof Uint16Array)&&!(ic instanceof Uint32Array))return null;
+const nor=g.attributes.normal,col=g.attributes.color;
+const needNor=!!m.isMeshLambertMaterial,needCol=!!(m.isMeshLambertMaterial||m.vertexColors);
+if(needNor&&!nor)return null;
+if(needCol&&!col)return null;
+if(nor&&(nor.itemSize!==3||nor.isInterleavedBufferAttribute||!(nor.array instanceof Float32Array)))return null;
+if(col&&(col.itemSize!==3||col.isInterleavedBufferAttribute||!(col.array instanceof Float32Array)))return null;
+return (nor?1:0)+(col?2:0);
+}
+function batchCand(o,scene){
+return !!(o&&o.isInstancedMesh&&!o.__ptBaked&&o.matrixAutoUpdate===!1&&o.parent===scene&&o.instanceMatrix&&o.instanceMatrix.array&&o.geometry&&o.material&&!Array.isArray(o.material));
+}
+function batchW(m,i,out){
+const mw=m.matrixWorld.elements,M=m.instanceMatrix.array,b=i*16;
+const a0=mw[0],a1=mw[1],a2=mw[2],a3=mw[3],a4=mw[4],a5=mw[5],a6=mw[6],a7=mw[7],a8=mw[8],a9=mw[9],a10=mw[10],a11=mw[11],a12=mw[12],a13=mw[13],a14=mw[14],a15=mw[15];
+const m0=M[b],m1=M[b+1],m2=M[b+2],m3=M[b+3],m4=M[b+4],m5=M[b+5],m6=M[b+6],m7=M[b+7],m8=M[b+8],m9=M[b+9],m10=M[b+10],m11=M[b+11],m12=M[b+12],m13=M[b+13],m14=M[b+14],m15=M[b+15];
+out[0]=a0*m0+a4*m1+a8*m2+a12*m3;out[1]=a1*m0+a5*m1+a9*m2+a13*m3;out[2]=a2*m0+a6*m1+a10*m2+a14*m3;out[3]=a3*m0+a7*m1+a11*m2+a15*m3;
+out[4]=a0*m4+a4*m5+a8*m6+a12*m7;out[5]=a1*m4+a5*m5+a9*m6+a13*m7;out[6]=a2*m4+a6*m5+a10*m6+a14*m7;out[7]=a3*m4+a7*m5+a11*m6+a15*m7;
+out[8]=a0*m8+a4*m9+a8*m10+a12*m11;out[9]=a1*m8+a5*m9+a9*m10+a13*m11;out[10]=a2*m8+a6*m9+a10*m10+a14*m11;out[11]=a3*m8+a7*m9+a11*m10+a15*m11;
+out[12]=a0*m12+a4*m13+a8*m14+a12*m15;out[13]=a1*m12+a5*m13+a9*m14+a13*m15;out[14]=a2*m12+a6*m13+a10*m14+a14*m15;out[15]=a3*m12+a7*m13+a11*m14+a15*m15;
+}
+function batchSplit(recs,limit){
+const out=[],K=Math.max(1,Math.min(12,Math.ceil(recs.length/limit)||1)),size=Math.max(1,Math.ceil(recs.length/K));
+const idx=recs.map(((_,i)=>i));
+const go=arr=>{
+if(arr.length<=size||out.length>=24){out.push(arr);return}
+let minx=Infinity,miny=Infinity,minz=Infinity,maxx=-Infinity,maxy=-Infinity,maxz=-Infinity;
+for(const r of arr){const c=recs[r];if(c.x<minx)minx=c.x;if(c.x>maxx)maxx=c.x;if(c.y<miny)miny=c.y;if(c.y>maxy)maxy=c.y;if(c.z<minz)minz=c.z;if(c.z>maxz)maxz=c.z}
+const ex=maxx-minx,ey=maxy-miny,ez=maxz-minz,ax=ex>=ey&&ex>=ez?0:ey>=ez?1:2;
+const key=0===ax?"x":1===ax?"y":"z";
+arr.sort(((a,b)=>recs[a][key]-recs[b][key]));
+const mid=arr.length>>1;
+go(arr.slice(0,mid));go(arr.slice(mid));
+};
+go(idx);return out;
+}
+function batchBaked(scene,origs,layout,mat){
+const first=origs[0],GC=batchGeoCtor(first.geometry),MC=batchMeshCtor(first);
+if(!GC||!MC)return null;
+const gsMemo=new Map(),centers=[];
+for(const m of origs){
+if(!batchLive(m))continue;
+const cnt=Math.min(m.count|0,(m.instanceMatrix.array.length>>4)||0);
+if(cnt<=0)continue;
+let gs=gsMemo.get(m.geometry);if(gs===void 0){gs=cullGeo(m.geometry);gsMemo.set(m.geometry,gs)}
+for(let i=0;i<cnt;i++){
+const W=BATCH.bw;batchW(m,i,W);
+let x=0,y=0,z=0;
+if(gs){const cx=gs.x,cy=gs.y,cz=gs.z;x=W[0]*cx+W[4]*cy+W[8]*cz+W[12];y=W[1]*cx+W[5]*cy+W[9]*cz+W[13];z=W[2]*cx+W[6]*cy+W[10]*cz+W[14];const w=W[3]*cx+W[7]*cy+W[11]*cz+W[15];if(Math.abs(w)>1e-9&&Math.abs(w-1)>1e-6){x/=w;y/=w;z/=w}}
+centers.push({m:m,i:i,x:x,y:y,z:z});
+}
+}
+if(centers.length<2)return null;
+let totalV=0,totalI=0;
+const gvMemo=new Map();
+for(const c of centers){const g=c.m.geometry;let n=gvMemo.get(g);if(n===void 0){n={v:g.attributes.position.count|0,i:g.index.count|0};gvMemo.set(g,n)}totalV+=n.v;totalI+=n.i}
+if(totalV>BATCH.maxVerts)return null;
+const buckets=batchSplit(centers,200),baked=[];
+const hasNor=!!(layout&1),hasCol=!!(layout&2);
+for(const bucket of buckets){
+let tv=0,ti=0;
+for(const r of bucket){const n=gvMemo.get(centers[r].m.geometry);tv+=n.v;ti+=n.i}
+if(!(tv>0)||!(ti>0))continue;
+const posA=new Float32Array(tv*3),norA=hasNor?new Float32Array(tv*3):null,colA=hasCol?new Float32Array(tv*3):null,idxA=new Uint32Array(ti);
+let vOff=0,iOff=0;
+for(const r of bucket){
+const c=centers[r],m=c.m,g=m.geometry;
+const W=BATCH.bw;batchW(m,c.i,W);
+const pa=g.attributes.position.array,gv=g.attributes.position.count|0,ia=g.index.array,ic=g.index.count|0;
+const w0=W[3],w1=W[7],w2=W[11],w3=W[15];
+let nonAffine=w0!==0||w1!==0||w2!==0||w3!==1;
+for(let v=0;v<gv;v++){
+const b=v*3,x=pa[b],y=pa[b+1],z=pa[b+2];
+let ox=W[0]*x+W[4]*y+W[8]*z+W[12],oy=W[1]*x+W[5]*y+W[9]*z+W[13],oz=W[2]*x+W[6]*y+W[10]*z+W[14];
+if(nonAffine){const w=w0*x+w1*y+w2*z+w3;if(Math.abs(w)>1e-9&&Math.abs(w-1)>1e-6){const iw=1/w;ox*=iw;oy*=iw;oz*=iw}}
+const d=(vOff+v)*3;posA[d]=ox;posA[d+1]=oy;posA[d+2]=oz;
+}
+if(hasNor&&g.attributes.normal){
+const na=g.attributes.normal.array,Am=m.matrixWorld.elements,Mx=m.instanceMatrix.array,ib=c.i*16;
+// Same normal transform as the instanced shader: mat3(instanceMatrix) * (n / column length squared), then the object's world normal matrix.
+const i0x=Mx[ib],i0y=Mx[ib+1],i0z=Mx[ib+2],i1x=Mx[ib+4],i1y=Mx[ib+5],i1z=Mx[ib+6],i2x=Mx[ib+8],i2y=Mx[ib+9],i2z=Mx[ib+10];
+let q0=i0x*i0x+i0y*i0y+i0z*i0z,q1=i1x*i1x+i1y*i1y+i1z*i1z,q2=i2x*i2x+i2y*i2y+i2z*i2z;
+q0=q0>1e-12?1/q0:1;q1=q1>1e-12?1/q1:1;q2=q2>1e-12?1/q2:1;
+const c0x=Am[0],c0y=Am[1],c0z=Am[2],c1x=Am[4],c1y=Am[5],c1z=Am[6],c2x=Am[8],c2y=Am[9],c2z=Am[10];
+const n0x=c1y*c2z-c1z*c2y,n0y=c1z*c2x-c1x*c2z,n0z=c1x*c2y-c1y*c2x;
+const n1x=c2y*c0z-c2z*c0y,n1y=c2z*c0x-c2x*c0z,n1z=c2x*c0y-c2y*c0x;
+const n2x=c0y*c1z-c0z*c1y,n2y=c0z*c1x-c0x*c1z,n2z=c0x*c1y-c0y*c1x;
+const det=c0x*n0x+c0y*n0y+c0z*n0z,ok=Math.abs(det)>1e-12,sg=det<0?-1:1;
+for(let v=0;v<gv;v++){
+const b=v*3,nx=na[b],ny=na[b+1],nz=na[b+2];
+let ox,oy,oz;
+if(ok){
+const px=nx*q0,py=ny*q1,pz=nz*q2,tx=i0x*px+i1x*py+i2x*pz,ty=i0y*px+i1y*py+i2y*pz,tz=i0z*px+i1z*py+i2z*pz;
+ox=(n0x*tx+n0y*ty+n0z*tz)*sg;oy=(n1x*tx+n1y*ty+n1z*tz)*sg;oz=(n2x*tx+n2y*ty+n2z*tz)*sg;
+}else{ox=nx;oy=ny;oz=nz}
+const l=Math.sqrt(ox*ox+oy*oy+oz*oz)||1;const d=(vOff+v)*3;norA[d]=ox/l;norA[d+1]=oy/l;norA[d+2]=oz/l;
+}
+}
+if(hasCol&&g.attributes.color){
+const ca=g.attributes.color.array;colA.set(ca.subarray(0,gv*3),vOff*3);
+}
+for(let k=0;k<ic;k++)idxA[iOff+k]=ia[k]+vOff;
+vOff+=gv;iOff+=ic;
+}
+const mg=new GC();
+const pa=first.geometry.attributes.position.clone();pa.array=posA;pa.count=tv;mg.setAttribute("position",pa);
+if(hasNor){const na=first.geometry.attributes.normal.clone();na.array=norA;na.count=tv;mg.setAttribute("normal",na)}
+if(hasCol){const ca=first.geometry.attributes.color.clone();ca.array=colA;ca.count=tv;mg.setAttribute("color",ca)}
+const ix=first.geometry.index.clone();ix.array=idxA;ix.count=ti;mg.setIndex(ix);
+try{mg.computeBoundingSphere()}catch(e){}
+const mesh=new MC(mg,mat);
+mesh.__ptBaked=!0;mesh.__ptBakedN=bucket.length;
+mesh.matrixAutoUpdate=!1;mesh.matrixWorldAutoUpdate=!1;mesh.castShadow=!1;mesh.receiveShadow=!!first.receiveShadow;mesh.renderOrder=first.renderOrder|0;mesh.frustumCulled=!1;
+mesh.raycast=function(){};
+mesh.__ptBakedOff=!1;
+scene.add(mesh);baked.push(mesh);
+}
+if(!baked.length)return null;
+return {origs:origs,meshes:baked};
+}
+function batchDrop(scene,ctx){
+for(const e of ctx.ent){const m=e.m;if(m.__ptBHid){m.__ptBHid=!1;try{m.visible=!0}catch(err){}}}
+for(const g of ctx.groups)for(const mesh of g.meshes){try{scene.remove(mesh);mesh.visible=!1;mesh.geometry.dispose()}catch(err){}}
+}
+function batchBuild(scene,cands){
+try{scene.updateMatrixWorld()}catch(e){}
+const ctx={cands:cands,ent:[],groups:[]};
+const emap=new Map();
+for(const m of cands){
+try{if(CULL.inst.has(m)){cullRestore(m);CULL.inst.delete(m)}}catch(err){}
+const mw=new Float32Array(16),e0=m.matrixWorld?m.matrixWorld.elements:null;
+if(e0)for(let i=0;i<16;i++)mw[i]=e0[i];
+const lay=batchLayout(m);
+const e={m:m,live:batchLive(m),merged:!1,geo:m.geometry,mat:m.material,im:m.instanceMatrix,ro:m.renderOrder|0,rs:!!m.receiveShadow,cs:!!m.castShadow,mb:batchMatBase(m.material),wf:m.material.wireframe?1:0,lay:lay,mw:mw,cnt:0,ver:-1};
+ctx.ent.push(e);emap.set(m,e);
+}
+if(!emap.size)return null;
+const groups={};
+for(const e of ctx.ent){
+if(e.lay===null)continue;
+const key=e.mb+"|"+e.wf+"|"+e.ro+"|"+e.rs+"|"+e.lay;
+const g=groups[key]||(groups[key]={origs:[],layout:e.lay});g.origs.push(e.m);
+}
+let parts=0,draws=0;
+try{
+for(const k in groups){
+const g=groups[k];if(g.origs.length<2)continue;
+const built=batchBaked(scene,g.origs,g.layout,g.origs[0].material);
+if(!built){continue}
+ctx.groups.push(built);parts+=built.origs.length;draws+=built.meshes.length;
+}
+}catch(err){batchDrop(scene,ctx);BATCH.stats.parts=0;BATCH.stats.draws=0;return null}
+if(!ctx.groups.length){BATCH.stats.parts=0;BATCH.stats.draws=0;return null}
+for(const grp of ctx.groups)for(const o of grp.origs){
+const e=emap.get(o);if(!e)continue;
+e.merged=!0;
+if(e.live&&!o.__ptBHid){o.__ptBHid=!0;try{o.visible=!1}catch(err){}}
+e.cnt=Math.min(o.count|0,(o.instanceMatrix.array.length>>4)||0);e.ver=o.instanceMatrix.version;
+}
+BATCH.stats.parts=parts;BATCH.stats.draws=draws;
+return ctx;
+}
+function applyBatch(scene){
+if(!scene){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
+let ctx=BATCH.ctx.get(scene);
+if(gfx.batch===!1){
+if(ctx){batchDrop(scene,ctx);BATCH.ctx.delete(scene)}
+BATCH.stats.parts=0;BATCH.stats.draws=0;
+return;
+}
+try{scene.updateMatrixWorld()}catch(e){}
+const cur=BATCH.tmp;cur.length=0;
+scene.traverse((o=>{if(batchCand(o,scene))cur.push(o)}));
+if(!ctx){
+if(cur.length<2){BATCH.stats.parts=0;BATCH.stats.draws=0;return}
+ctx=batchBuild(scene,cur.slice());
+if(ctx)BATCH.ctx.set(scene,ctx);
+return;
+}
+let same=cur.length===ctx.cands.length;
+if(same)for(let i=0;i<cur.length;i++)if(cur[i]!==ctx.cands[i]){same=!1;break}
+if(!same){
+batchDrop(scene,ctx);BATCH.ctx.delete(scene);BATCH.stats.parts=0;BATCH.stats.draws=0;
+if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx)}
+return;
+}
+let rebuild=!1;
+for(let i=0;i<cur.length;i++){
+const m=cur[i],e=ctx.ent[i];
+if(m.geometry!==e.geo||m.material!==e.mat||m.instanceMatrix!==e.im||(m.renderOrder|0)!==e.ro||!!m.receiveShadow!==e.rs||!!m.castShadow!==e.cs||batchMatBase(m.material)!==e.mb||(m.material.wireframe?1:0)!==e.wf||batchLayout(m)!==e.lay){rebuild=!0;break}
+let live;
+if(m.__ptBHid){live=!0;if(m.visible!==!1)m.visible=!1}
+else live=m.visible!==!1||!!(CULL.inst.get(m)&&CULL.inst.get(m).hid);
+if(live!==e.live){rebuild=!0;break}
+if(e.merged){
+const cnt=Math.min(m.count|0,(m.instanceMatrix.array.length>>4)||0);
+if(cnt!==e.cnt||m.instanceMatrix.version!==e.ver){rebuild=!0;break}
+const mw=m.matrixWorld?m.matrixWorld.elements:null,ew=e.mw;
+if(!mw){rebuild=!0;break}
+for(let k=0;k<16;k++)if(Math.abs(mw[k]-ew[k])>1e-5){rebuild=!0;break}
+if(rebuild)break;
+}
+}
+if(rebuild){
+batchDrop(scene,ctx);BATCH.ctx.delete(scene);BATCH.stats.parts=0;BATCH.stats.draws=0;
+if(cur.length>=2){const nctx=batchBuild(scene,cur.slice());if(nctx)BATCH.ctx.set(scene,nctx)}
+}
+}
+const batchText=()=>{if(gfx.batch===!1)return tr("Off");const b=BATCH.stats;return b.draws?(b.parts+" "+tr("parts")+" \u2192 "+b.draws+" "+tr("draws")):tr("no scene")};
+/* ---------- idle shadow skip ---------- */
+// The shadow map is redrawn every frame, also while the car, the light and every other caster
+// stand still (start line, pause, menus). The mod turns the shadow map's automatic update off
+// and asks for one update only when a shadow light or a shadow caster changed: its world
+// matrix, its count, its geometry or its visibility, or the scene / shadow settings. The same
+// casters at the same places give the same shadow map, so the picture does not change.
+const SH={fb:new Float32Array(16),ib:new Uint32Array(16),scene:null,last:-1,off:!1,en:null,type:null};
+function shadowMix(h,m){const e=m.elements,fb=SH.fb,ib=SH.ib;for(let i=0;i<16;i++)fb[i]=e[i];for(let i=0;i<16;i++)h=Math.imul(h^ib[i],16777619);return h}
+function shadowMixN(h,v){SH.fb[0]=v;return Math.imul(h^SH.ib[0],16777619)}
+function shadowSig(scene){
+let h=2166136261;
+scene.traverse((o=>{
+if(!o)return;
+if(o.isLight&&o.castShadow&&o.shadow){
+h=shadowMix(h,o.matrixWorld);
+if(o.target&&o.target.matrixWorld)h=shadowMix(h,o.target.matrixWorld);
+const sc=o.shadow.camera;
+if(sc&&sc.matrixWorld)h=shadowMix(h,sc.matrixWorld);
+if(o.shadow.mapSize){h=shadowMixN(h,o.shadow.mapSize.x);h=shadowMixN(h,o.shadow.mapSize.y)}
+h=shadowMixN(h,o.shadow.bias||0);h=shadowMixN(h,o.shadow.normalBias||0);h=shadowMixN(h,o.shadow.radius||0);h=shadowMixN(h,o.shadow.map?1:0);
+}else if(o.castShadow&&(o.isMesh||o.isInstancedMesh||o.isLine||o.isPoints)){
+h=shadowMix(h,o.matrixWorld);
+h=shadowMixN(h,o.count||0);
+if(o.isInstancedMesh&&o.instanceMatrix)h=shadowMixN(h,o.instanceMatrix.version);
+let vis=o.visible!==!1,p=o.parent,g=0;
+while(vis&&p&&p!==scene&&g++<32){vis=p.visible!==!1;p=p.parent}
+h=shadowMixN(h,vis?1:0);
+if(o.geometry)h=shadowMixN(h,o.geometry.id||0);
+}
+}));
+return h>>>0;
+}
+function applyIdleShadow(scene,r){
+const sm=r&&r.shadowMap;
+if(!sm||!scene||!("autoUpdate" in sm))return;
+if(gfx.idleShadow===!1){
+if(SH.off){sm.autoUpdate=!0;sm.needsUpdate=!0;SH.off=!1;SH.scene=null;SH.last=-1}
+return;
+}
+if(sm.autoUpdate!==!1)sm.autoUpdate=!1;
+SH.off=!0;
+const sig=shadowSig(scene);
+if(SH.scene===scene&&sig===SH.last&&sm.enabled===SH.en&&sm.type===SH.type)return;
+SH.scene=scene;SH.last=sig;SH.en=sm.enabled;SH.type=sm.type;
+sm.needsUpdate=!0;
 }
 x.prototype.update=function(e,t,n,i){
 orig.call(this,e,t,n,i);
@@ -293,7 +597,7 @@ target.x=t.x,target.y=t.y,target.z=t.z,
 lastCar.x=t.x,lastCar.y=t.y,lastCar.z=t.z,lastCar.t=performance.now(),window.__ptCarPos=function(){return {x:lastCar.x,y:lastCar.y,z:lastCar.z,t:lastCar.t}};
 };
 const target={x:0,y:0,z:0};
-window.__ptCamDbg=()=>({patch:window.__ptCamPatch,yaw:+yaw.toFixed(3),pitch:+pitch.toFixed(3),updateCalls:camCalls,renderer:!!renderer,draws:drawCalls,cull:{on:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},target:[+target.x.toFixed(2),+target.y.toFixed(2),+target.z.toFixed(2)],cam:camRef&&camRef.position?[+camRef.position.x.toFixed(2),+camRef.position.y.toFixed(2),+camRef.position.z.toFixed(2)]:null});
+window.__ptCamDbg=()=>({patch:window.__ptCamPatch,yaw:+yaw.toFixed(3),pitch:+pitch.toFixed(3),updateCalls:camCalls,renderer:!!renderer,draws:drawCalls,cull:{on:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},batch:{on:gfx.batch!==!1,parts:BATCH.stats.parts,draws:BATCH.stats.draws},idleShadow:gfx.idleShadow!==!1,target:[+target.x.toFixed(2),+target.y.toFixed(2),+target.z.toFixed(2)],cam:camRef&&camRef.position?[+camRef.position.x.toFixed(2),+camRef.position.y.toFixed(2),+camRef.position.z.toFixed(2)]:null});
 function orbitTarget(){
 if(camCalls)return target;
 const cam=camRef,out={x:0,y:0,z:0};
@@ -493,6 +797,7 @@ pane.appendChild(el("div","pt-hint","Progress uses the game's checkpoint counter
 }
 
 Object.assign(DE,{"Cull off-screen":"Sichtfeld-Ausblendung","Culling":"Sichtfeldprüfung","meshes hidden":"Meshes außerhalb","instances drawn":"Instanzen gezeichnet","no scene":"keine Szene","Hides a track part, car or other mesh only while it is fully outside the camera view; shadow casters stay while they are inside the shadow camera. The picture does not change, the GPU just draws less. Instanced track parts are culled one piece at a time.":"Blendet ein Streckenteil, Auto oder anderes Mesh nur aus, solange es ganz außerhalb des Kamerabilds liegt; Schattenwerfer bleiben sichtbar, solange sie in der Schattenkamera liegen. Das Bild ändert sich nicht, die GPU zeichnet nur weniger. Instanzierte Streckenteile werden einzeln ausgeblendet.","Cull off-screen hides track parts, cars and other meshes only while they are fully outside the camera view, so the picture stays the same. The Debug tab shows how many instances are drawn.":"Sichtfeld-Ausblendung blendet Streckenteile, Autos und andere Meshes nur aus, solange sie ganz außerhalb des Kamerabilds liegen; das Bild bleibt gleich. Der Debug-Tab zeigt, wie viele Instanzen gezeichnet werden."});
+Object.assign(DE,{"Batch track parts":"Streckenteile bündeln","Skip idle shadows":"Schatten nur bei Bewegung","Batching":"Bündelung","parts":"Teile","draws":"Draws","Merges track parts that share one material setup into one draw call; same vertices, material and draw order, so the picture does not change. The game's own part meshes stay untouched. The Debug tab shows how many parts and draws there are.":"Fasst Streckenteile mit gleichem Materialaufbau zu wenigen Draw-Calls zusammen; gleiche Vertices, gleiches Material, gleiche Zeichenreihenfolge, das Bild ändert sich also nicht. Die eigenen Streckenteile des Spiels bleiben unangetastet. Der Debug-Tab zeigt, wie viele Teile und Draws es gibt.","Batch track parts merges track parts that share one material setup into one draw call, and Skip idle shadows redraws the shadow map only when a shadow caster or the light moves. Neither changes the picture.":"Streckenteile bündeln fasst Streckenteile mit gleichem Materialaufbau zu wenigen Draw-Calls zusammen, und Schatten nur bei Bewegung zeichnet die Schattenkarte nur neu, wenn sich ein Schattenwerfer oder das Licht bewegt. Keines von beiden ändert das Bild."});
 /* ---------- Graphics tab ---------- */
 const sliderRefs={};
 function sliderRow(pane,label,min,max,step,get,set){
@@ -545,6 +850,9 @@ sliderRow(pane,"FOV",0.6,1.8,0.05,()=>gfx.fov,(v)=>{gfx.fov=v});
 sliderRow(pane,"Camera distance",0.5,3,0.05,()=>gfx.dist,(v)=>{gfx.dist=v});
 toggleRow(pane,"Cull off-screen",()=>gfx.cull!==!1,(v)=>{gfx.cull=v,saveGfx()});
 pane.appendChild(el("div","pt-hint","Hides a track part, car or other mesh only while it is fully outside the camera view; shadow casters stay while they are inside the shadow camera. The picture does not change, the GPU just draws less. Instanced track parts are culled one piece at a time."));
+toggleRow(pane,"Batch track parts",()=>gfx.batch!==!1,(v)=>{gfx.batch=v,saveGfx()});
+toggleRow(pane,"Skip idle shadows",()=>gfx.idleShadow!==!1,(v)=>{gfx.idleShadow=v,saveGfx()});
+pane.appendChild(el("div","pt-hint","Batch track parts merges track parts that share one material setup into one draw call, and Skip idle shadows redraws the shadow map only when a shadow caster or the light moves. Neither changes the picture."));
 const row=el("div","pt-row");const info=el("span","pt-meta","");
 const syncInfo=()=>{info.textContent=renderer?(Math.round(drawCalls)+tr(" draws")):tr("no renderer yet")};
 row.appendChild(info);pane.appendChild(row);
@@ -611,15 +919,15 @@ d.draws.textContent=String(drawCalls);
 d.tris.textContent=String(triangles);
 d.car.textContent=lastCar.x.toFixed(1)+", "+lastCar.y.toFixed(1)+", "+lastCar.z.toFixed(1);
 d.cam.textContent=Math.round(yaw*57.2958)+"\u00b0 / "+Math.round(pitch*57.2958)+"\u00b0";
-d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";d.cull.textContent=cullText();
+d.res.textContent=renderer&&renderer.getPixelRatio?renderer.getPixelRatio().toFixed(2)+"x":"\u2014";d.cull.textContent=cullText();d.batch.textContent=batchText();
 d.keys.textContent=Object.keys(keys).filter(k=>keys[k]).length+tr(" held");d.stall.textContent=window.__ptStallTrace?"frame "+window.__ptStallTrace.at[0]+" | "+window.__ptStallTrace.at[1]+" km/h":tr("none");d.model.textContent=window.__ptTrackModel?window.__ptTrackModel.gates+" "+tr("gates")+" \u00b7 "+window.__ptTrackModel.corners+" "+tr("corners"):tr("none");d.aifeat.textContent=aiLiveText();
 }
 function buildDebugTab(pane){
 debugEls={};
-const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["cull","Culling"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"],["aifeat","AI inputs"]];
+const rows=[["fps","FPS"],["ms","Frame"],["draws","Draw calls"],["tris","Triangles"],["car","Car pos"],["cam","Yaw / pitch"],["res","Pixel ratio"],["cull","Culling"],["batch","Batching"],["keys","Inputs"],["stall","Stall trace"],["model","Track model"],["aifeat","AI inputs"]];
 for(const pair of rows){const row=el("div","pt-row");row.appendChild(el("span","pt-label",pair[1]));const v=el("span","pt-meta","\u2014");debugEls[pair[0]]=v;row.appendChild(v);pane.appendChild(row)}
 const copy=el("button","pt-wide","Copy diagnostics");copy.type="button";
-copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,cull:{enabled:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},panel:window.__ptCamPatch,ua:navigator.userAgent};
+copy.addEventListener("click",(e=>{e.preventDefault();const data={fps:fps,frameMs:+frameMs.toFixed(2),drawCalls:drawCalls,triangles:triangles,car:{x:lastCar.x,y:lastCar.y,z:lastCar.z},yaw:yaw,pitch:pitch,stall:window.__ptStallTrace||null,ack:window.__ptAckStats||null,rec:window.__ptRecStat||null,pixelRatio:renderer&&renderer.getPixelRatio?renderer.getPixelRatio():null,scale:gfx.scale,fov:gfx.fov,dist:gfx.dist,wireframe:gfx.wireframe,cull:{enabled:gfx.cull!==!1,total:CULL.stats.total,drawn:CULL.stats.drawn,off:CULL.stats.off,meshes:CULL.stats.meshes},batch:{enabled:gfx.batch!==!1,parts:BATCH.stats.parts,draws:BATCH.stats.draws},idleShadow:gfx.idleShadow!==!1,panel:window.__ptCamPatch,ua:navigator.userAgent};
 const text=JSON.stringify(data,null,2);
 try{navigator.clipboard.writeText(text).then((()=>{copy.textContent=tr("Copied")}),(function(){copy.textContent=tr("Copy failed (console)")}))}catch(err){copy.textContent=tr("Copy failed (console)")}
 console.log("[pt debug]",text)}));
@@ -642,6 +950,7 @@ para("Brain \u2014 the AI driver. Train learns a racing line from the fastest fi
 para("HUD \u2014 a progress bar driven by the game's checkpoint counter, and a pressed-keys overlay.");
 para("Graphics \u2014 antialiasing, wireframe, render scale, FOV and camera distance. All of it applies live; Reapply is there after a resolution change.");
 para("Cull off-screen hides track parts, cars and other meshes only while they are fully outside the camera view, so the picture stays the same. The Debug tab shows how many instances are drawn.");
+para("Batch track parts merges track parts that share one material setup into one draw call, so the track needs a few draws instead of about 90. Skip idle shadows redraws the shadow map only when a shadow caster or the light moves. Both keep the same picture.");
 para("Cheats \u2014 car speed and grip. Reset to defaults returns to 1\u00d7 speed and 1\u00d7 grip.");
 para("Slow motion \u2014 slows the game clock while you drive: your car, ghost cars and rivals all slow together. 1\u00d7 is normal speed; 0.50\u00d7, 0.25\u00d7 and 0.10\u00d7 are presets. The Slow motion button and the slow motion key switch it on and off without losing the chosen speed. Reset to 1\u00d7 before a real attempt. Runs driven with slow motion get 1 ms added to their time before they are sent to the leaderboard.");
 para("Debug \u2014 FPS, frame time, draw calls, car position, the track model, the AI's live track/key inputs while an optimize run is going, and Copy diagnostics for bug reports.");
@@ -4075,6 +4384,16 @@ requestAnimationFrame(loop);
 })();
 
 /*PT_MP_SHIM_END*/
+
+
+
+
+
+
+
+
+
+
 
 
 
