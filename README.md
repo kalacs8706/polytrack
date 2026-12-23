@@ -103,8 +103,14 @@ picture:
   the same shadow map is reused; as soon as the car, the camera or the light moves, the map is
   redrawn, so the shadows follow.
 
+The **Render distance** slider in the **Graphics** tab lowers the view distance from the game's own
+10000 down to 500. The render camera's far plane and the fog end move together, so the last drawn
+surface fades into the colour the sky shader paints just below the horizon; the sky dome writes
+`z = 0` and is never clipped. The shadow cameras keep their own range, and the culling pass tests
+the same far plane, so parts beyond the distance cost no draws. At 10000 everything is as before.
+
 The Debug tab shows the **Culling** and **Batching** rows (for example `13 meshes hidden · 1104 / 2174
-instances drawn` and `88 parts → 2 draws`), and Copy diagnostics includes all three settings.
+instances drawn` and `88 parts → 2 draws`), and Copy diagnostics includes all three settings and the render distance.
 
 ## How the builds fit together
 
